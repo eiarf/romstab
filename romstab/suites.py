@@ -70,10 +70,10 @@ SUITES = {
         ],
     },
     "bench": {
-        "desc": "Semua benchmark pihak ketiga yang terinstall (3DMark, Geekbench 6, AnTuTu)",
+        "desc": "Semua benchmark pihak ketiga yang terinstall / ada di ./apks (3DMark, PCMark, Geekbench 6, AndroBench, CPU Throttling, AnTuTu)",
         "plan": [
             ("sanity", {}),
-            ("bench", {"flows": "3dmark_wildlife,3dmark_wildlife_stress,geekbench6_cpu,antutu"}),
+            ("bench", {"flows": "3dmark_wildlife,3dmark_wildlife_stress,pcmark_work,geekbench6_cpu,androbench,cpu_throttling_test,antutu"}),
         ],
     },
 }

@@ -29,7 +29,7 @@ def _latest(out):
 # =================================================================== commands
 def cmd_doctor(a):
     from .doctor import doctor
-    r = doctor(a.serial, a.root)
+    r = doctor(a.serial, a.root, getattr(a, "apks_dir", "apks"))
     if not _print(r, a.json):
         icon = {"ok": "[OK]  ", "warn": "[WARN]", "fail": "[FAIL]", "info": "[INFO]"}
         for c in r["checks"]:
@@ -188,6 +188,94 @@ def cmd_selftest(a):
     return 0 if r["ok"] else 2
 
 
+def cmd_apks(a):
+    from . import apks
+    log_fn = (lambda msg: print(msg, file=sys.stderr, flush=True)) if a.json else print
+    act = a.apks_cmd
+    apks_dir = a.apks_dir
+
+    if act == "status":
+        installed = set()
+        adb = Adb(a.serial, "off")
+        try:
+            adb.resolve_serial()
+            if adb.online():
+                pk = adb.shell("pm list packages", timeout=40)
+                installed = {l.split(":", 1)[1].strip() for l in pk.splitlines() if l.startswith("package:")}
+        except AdbError:
+            pass
+        st = apks.cache_status(apks_dir, installed)
+        if not _print({"apks_dir": os.path.abspath(apks_dir), "apps": st}, a.json):
+            print("APK cache folder: %s\n" % os.path.abspath(apks_dir))
+            for k, v in st.items():
+                dev = "ON-DEVICE" if v["installed_on_device"] else "         "
+                loc = "CACHED" if v["cached_locally"] else "      "
+                print("  %-15s [%s] [%s] %-16s %s" % (k, dev, loc, v["source"], v["package"]))
+                print("  %-15s   url: %s" % ("", v["official_page"]))
+                if v.get("verified_mirror"):
+                    print("  %-15s   mirror: %s" % ("", v["verified_mirror"]))
+        return 0
+
+    if act == "fetch":
+        keys = [x.strip() for x in (a.apps or "").split(",") if x.strip()] or None
+        abi = a.abi
+        if not abi:
+            adb = Adb(a.serial, "off")
+            try:
+                adb.resolve_serial()
+                if adb.online():
+                    abi = apks.device_abi(adb)
+            except AdbError:
+                pass
+            abi = abi or "arm64-v8a"
+        r = apks.fetch(apks_dir, keys=keys, preset=a.preset, abi=abi, force=a.force, log=log_fn)
+        ok = all(v.get("ok") or v.get("skipped") for v in r.values())
+        _print({"ok": ok, "abi": abi, "results": r}, a.json)
+        return 0 if ok else 2
+
+    adb = Adb(a.serial, "off")
+    try:
+        adb.resolve_serial()
+    except AdbError as e:
+        print("ERROR:", e)
+        return 4
+    keys = [x.strip() for x in (a.apps or "").split(",") if x.strip()] or None
+
+    if act == "install":
+        if a.fetch:
+            apks.fetch(apks_dir, keys=keys, preset="essential", abi=apks.device_abi(adb), log=log_fn)
+        targets = keys or [k for k in apks.CATALOG if apks.find_cached(apks_dir, k)]
+        if not targets and os.path.isdir(apks_dir):
+            targets = [os.path.splitext(f)[0] for f in sorted(os.listdir(apks_dir))
+                       if f.lower().endswith(apks.BUNDLE_EXTS)]
+        res = {}
+        for k in targets:
+            if apks.is_pkg_installed(adb, k) and not a.force:
+                log_fn("[skip] %s sudah terinstall di device" % k)
+                res[k] = {"ok": True, "already_installed": True}
+                continue
+            res[k] = apks.install_cached(adb, apks_dir, k, log=log_fn)
+            if not a.json:
+                st = "OK" if res[k].get("ok") else "FAIL"
+                print("[%s] %s: %s" % (st, k, res[k].get("detail") or res[k].get("error", "")))
+        ok = bool(res) and all(v.get("ok") for v in res.values())
+        _print({"ok": ok, "results": res}, a.json)
+        return 0 if ok else 2
+
+    if act == "backup":
+        res = apks.backup_from_device(adb, apks_dir, keys=keys, log=log_fn)
+        any_ok = any(v.get("ok") for v in res.values())
+        _print({"ok": any_ok, "results": res}, a.json)
+        return 0 if any_ok else 2
+
+    if act == "play-install":
+        res = apks.play_install(adb, apks_dir, keys=keys, timeout_per_app=a.timeout, log=log_fn)
+        if not _print(res, a.json) and not res.get("ok"):
+            print("ERROR:", res.get("error") or res.get("results"))
+        return 0 if res.get("ok") else 2
+    return 5
+
+
 def cmd_ui(a):
     adb = Adb(a.serial, "off")
     try:
@@ -307,12 +395,14 @@ def main(argv=None):
     ap.add_argument("--root", choices=["auto", "on", "off"], default="auto",
                     help="auto: pakai adb root (userdebug) atau su kalau ada")
     ap.add_argument("--out", default="runs", help="folder output run (default ./runs)")
+    ap.add_argument("--apks-dir", default="apks", help="folder cache APK lokal (default ./apks)")
     ap.add_argument("--json", action="store_true", help="output JSON (untuk AI/script)")
     # The same options are accepted after the sub-command too (e.g. `status --json`).
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     common.add_argument("-s", "--serial", default=argparse.SUPPRESS)
     common.add_argument("--out", default=argparse.SUPPRESS)
+    common.add_argument("--apks-dir", default=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
     _add = sub.add_parser
 
@@ -334,6 +424,12 @@ def main(argv=None):
     r.add_argument("--temp-warn", type=float, default=47.0, help="ambang WARN suhu baterai/skin (°C)")
     r.add_argument("--ignore", help="kategori event yang tidak menaikkan status: avc,vintf,pid,thermal,dropbox,...")
     r.add_argument("--no-dmesg", action="store_true", help="jangan stream dmesg walau root tersedia")
+    r.add_argument("--install-apks", choices=["auto", "all", "off"], default="auto",
+                   help="auto (default): auto-install APK yang dibutuhkan dari ./apks; all: install semua di awal; off: matikan")
+    r.add_argument("--auto-fetch", action="store_true",
+                   help="otomatis download APK resmi (VLC/mpv/AnTuTu) ke ./apks bila belum ada")
+    r.add_argument("--play-install", action="store_true",
+                   help="otomatis install app benchmark via Google Play Store di HP bila ada & backup ke ./apks")
 
     st = sub.add_parser("status", help="status run terakhir / yang sedang berjalan")
     st.add_argument("run_dir", nargs="?")
@@ -354,6 +450,30 @@ def main(argv=None):
     lg.add_argument("--context", type=int, default=2)
     lg.add_argument("--limit", type=int, default=30)
     sub.add_parser("selftest", help="uji seluruh komponen secara offline (tanpa device)")
+
+    ak = sub.add_parser("apks", help="kelola cache APK lokal, auto-download resmi, backup dari HP, & auto-install")
+    aks = ak.add_subparsers(dest="apks_cmd", required=True)
+    _kadd = aks.add_parser
+
+    def kadd(name, **kw):
+        return _kadd(name, parents=[common], **kw)
+    aks.add_parser = kadd
+    aks.add_parser("status", help="cek status APK di device & di folder ./apks beserta link resmi")
+    af = aks.add_parser("fetch", help="download APK dari server resmi vendor/GitHub (VLC, mpv, GPSTest, AnTuTu)")
+    af.add_argument("--preset", choices=["essential", "heavy", "all"], default="essential",
+                    help="essential: vlc,mpv,gpstest (~65MB); heavy: antutu+3d (~1.6GB); all: semuanya")
+    af.add_argument("--apps", help="daftar app dipisah koma (mis. vlc,antutu,antutu_3d)")
+    af.add_argument("--abi", help="arm64-v8a (default) | armeabi-v7a | x86_64")
+    af.add_argument("--force", action="store_true", help="download ulang walau sudah ada")
+    ai = aks.add_parser("install", help="install APK/split-APK/.apks/.xapk/.apkm dari ./apks ke device")
+    ai.add_argument("--apps", help="daftar app dipisah koma (default: semua yang ada di ./apks)")
+    ai.add_argument("--fetch", action="store_true", help="download preset essential dulu bila belum ada")
+    ai.add_argument("--force", action="store_true", help="reinstall walau sudah ada di device")
+    ab = aks.add_parser("backup", help="tarik APK + split APK benchmark yang sudah terinstall di HP ke ./apks")
+    ab.add_argument("--apps", help="daftar app/package dipisah koma (default: semua app katalog yang terpasang)")
+    ap_pl = aks.add_parser("play-install", help="install via Google Play Store di HP (GApps) lalu backup ke ./apks")
+    ap_pl.add_argument("--apps", help="daftar app dipisah koma (default: 3dmark,pcmark,geekbench6,androbench,cpu_throttling)")
+    ap_pl.add_argument("--timeout", type=int, default=600)
 
     u = sub.add_parser("ui", help="kontrol UI device (untuk AI / kalibrasi flow)")
     us = u.add_subparsers(dest="ui_cmd", required=True)
@@ -396,7 +516,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     handlers = {"doctor": cmd_doctor, "list": cmd_list, "run": cmd_run, "status": cmd_status,
                 "report": cmd_report, "triage": cmd_triage, "compare": cmd_compare,
-                "logs": cmd_logs, "selftest": cmd_selftest, "ui": cmd_ui}
+                "logs": cmd_logs, "selftest": cmd_selftest, "apks": cmd_apks, "ui": cmd_ui}
     try:
         return handlers[a.cmd](a)
     except AdbError as e:

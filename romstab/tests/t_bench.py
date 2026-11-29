@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import time
 
+from ..apks import CATALOG, PKG_TO_KEY, ensure_package
 from ..ui import load_flow, run_flow
 
 
@@ -22,8 +23,29 @@ def bench(ctx, res, p):
         fname = flow.get("name") or os.path.splitext(os.path.basename(name))[0]
         pkg = flow.get("package")
         if pkg and pkg not in ctx.installed:
-            res.info("%s: app %s belum terinstall, dilewati" % (fname, pkg))
-            continue
+            ensured = ensure_package(
+                ctx, pkg, apks_dir=ctx.apks_dir,
+                auto_install=(ctx.install_apks != "off"),
+                auto_fetch=ctx.auto_fetch,
+                allow_play=ctx.play_install,
+            )
+            if ensured:
+                pkg = ensured
+            else:
+                key = PKG_TO_KEY.get(pkg, pkg)
+                src = CATALOG.get(key, {}).get("source")
+                hint = ("jalankan `python -m romstab apks fetch --apps %s`" % key
+                        if src == "official_direct"
+                        else "simpan APK/bundle di folder `apks/` atau jalankan `romstab apks play-install --apps %s`" % key)
+                res.info("%s: app %s belum terinstall (%s), dilewati" % (fname, pkg, hint))
+                continue
+        elif pkg:
+            # Ensure companion plugins (e.g. AnTuTu 3D) are also installed if cached locally.
+            key = PKG_TO_KEY.get(pkg, pkg)
+            for comp in CATALOG.get(key, {}).get("companion", ()):
+                ensure_package(ctx, comp, apks_dir=ctx.apks_dir,
+                               auto_install=(ctx.install_apks != "off"),
+                               auto_fetch=ctx.auto_fetch, allow_play=False)
         ran += 1
         ctx.log("  flow %s (%s)" % (fname, flow.get("description", "")[:80]))
         t0 = time.time()

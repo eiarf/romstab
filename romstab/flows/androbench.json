@@ -1,0 +1,22 @@
+{
+  "name": "androbench",
+  "package": "com.andromeda.androbench2",
+  "description": "AndroBench 5 storage benchmark (Sequential Read/Write MB/s + Random Read/Write IOPS, ~2-4 min). TEMPLATE.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 4},
+    {"action": "tap", "any": "(?i)^(accept|agree|ok|got it|allow|yes)$", "timeout": 5, "optional": true},
+    {"action": "tap", "any": "(?i)^(run all benchmarks|run|micro)$", "timeout": 20},
+    {"action": "tap", "any": "(?i)^(run|yes|ok|start)$", "timeout": 6, "optional": true},
+    {"action": "sleep", "sec": 20},
+    {"action": "monitor_until", "any": "(?i)sequential read|MB/s|IOPS", "timeout": 600, "poll": 10},
+    {"action": "sleep", "sec": 4},
+    {"action": "screenshot", "name": "androbench_result"},
+    {"action": "extract", "fields": {
+      "seq_read_mb_s": "(?i)sequential read[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?)\\s*MB/s",
+      "seq_write_mb_s": "(?i)sequential write[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?)\\s*MB/s",
+      "rnd_read_mb_s": "(?i)random read[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?)",
+      "rnd_write_mb_s": "(?i)random write[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?)"
+    }}
+  ]
+}

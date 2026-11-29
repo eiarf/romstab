@@ -8,10 +8,18 @@ build/
 .venv/
 venv/
 
-# Runtime outputs & screenshots
+# Runtime outputs, APK cache & screenshots
+apks/*
+!apks/README.md
 runs/
 runs*/
 shots/
+*.apk
+*.apks
+*.xapk
+*.apkm
+*.obb
+*.part
 *.png
 *.mp4
 *.xml

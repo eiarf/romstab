@@ -201,14 +201,23 @@ def run(args):
     with open(os.path.join(args.out, "latest.txt"), "w", encoding="utf-8") as f:
         f.write(run_dir)
     ignore = [x.strip() for x in (args.ignore or "").split(",") if x.strip()]
+    apks_dir = getattr(args, "apks_dir", "apks")
+    install_apks = getattr(args, "install_apks", "auto")
     ctx = Ctx(adb, run_dir, interval=args.interval, temp_warn=args.temp_warn, ignore=ignore,
-              use_dmesg=not args.no_dmesg, log_stream=sys.stderr if getattr(args, "json", False) else sys.stdout)
+              use_dmesg=not args.no_dmesg, log_stream=sys.stderr if getattr(args, "json", False) else sys.stdout,
+              apks_dir=apks_dir, install_apks=install_apks,
+              auto_fetch=getattr(args, "auto_fetch", False), play_install=getattr(args, "play_install", False))
     ctx.log("romstab %s | device %s (%s) | run dir: %s" % (__version__, props.get("ro.product.model", "?"),
                                                            adb.serial, run_dir))
     ctx.log("root: %s | koneksi: %s" % (adb.root_kind or "tidak ada", "Wi-Fi" if adb.is_tcp() else "USB"))
     ctx.collect_topology()
     ctx.screen_size()
     ctx.refresh_installed()
+    if install_apks == "all":
+        from .apks import CATALOG, ensure_package, find_cached
+        for key in CATALOG:
+            if find_cached(apks_dir, key):
+                ensure_package(ctx, key, apks_dir=apks_dir, auto_install=True, auto_fetch=False, allow_play=False)
     meta = {"version": __version__, "serial": adb.serial, "suite": args.suite, "tests": args.tests,
             "sets": args.set, "hours": args.hours, "start": time.time(), "root": adb.root_kind,
             "transport": "tcp" if adb.is_tcp() else "usb", "topology": ctx.topology, "screen": ctx.screen,

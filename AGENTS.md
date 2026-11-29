@@ -32,9 +32,15 @@ Run from repository root using `python -m romstab` (Windows/Linux/macOS), `.\rom
 |---|---|
 | Offline self-check (no phone needed) | `python -m romstab selftest --json` |
 | Pre-flight device & app readiness | `python -m romstab doctor --json` |
-| List all 15 tests, 5 suites, & flows | `python -m romstab list --json` |
+| List all 15 tests, 5 suites, & 7 flows | `python -m romstab list --json` |
+| Check local `./apks` cache & sources | `python -m romstab apks status --json` |
+| Auto-download official APKs (VLC/mpv/GPSTest/AnTuTu) | `python -m romstab apks fetch --preset essential --json` |
+| Backup installed benchmark split APKs from phone | `python -m romstab apks backup --json` |
+| Install Play Store benchmarks on GApps ROM + backup | `python -m romstab apks play-install --json` |
+| Install cached `.apk`/split/`.apks`/`.xapk`/`.apkm` | `python -m romstab apks install --json` |
 | Quick full-subsystem sweep (~40m) | `python -m romstab run --suite quick` |
 | Release validation (~3h + 3DMark) | `python -m romstab run --suite standard` |
+| Run all cached/installed benchmarks | `python -m romstab run --suite bench --auto-fetch` |
 | Overnight endurance soak (e.g. 8h) | `python -m romstab run --suite soak --hours 8` |
 | Specific tests + parameter override | `python -m romstab run --tests cpu,camera,video --set cpu.minutes=10 --set camera.cycles=30` |
 | Run 3DMark / Geekbench / AnTuTu | `python -m romstab run --tests bench --flows 3dmark_wildlife_stress` |
@@ -54,9 +60,21 @@ Run from repository root using `python -m romstab` (Windows/Linux/macOS), `.\rom
 
 ---
 
-## 3. Driving & Calibrating 3rd-Party Benchmark Apps (`ui` & `flows/`)
+## 3. Driving & Calibrating 3rd-Party Benchmark Apps (`apks`, `ui`, & `flows/`)
 
-Built-in flow templates live in `romstab/flows/` (`3dmark_wildlife_stress`, `3dmark_wildlife`, `geekbench6_cpu`, `antutu`). Custom flows can also be placed in `./flows/<name>.json`.
+Built-in flow templates live in `romstab/flows/`:
+- `3dmark_wildlife_stress` (`com.futuremark.dmandroid.application`)
+- `3dmark_wildlife` (`com.futuremark.dmandroid.application`)
+- `pcmark_work` (`com.futuremark.pcmark.android.benchmark`)
+- `geekbench6_cpu` (`com.primatelabs.geekbench6`)
+- `androbench` (`com.andromeda.androbench2`)
+- `cpu_throttling_test` (`skynet.cputhrottlingtest`)
+- `antutu` (`com.antutu.ABenchMark` + `com.antutu.benchmark.full`)
+
+### Automatic APK Provisioning
+By default (`--install-apks auto`), whenever `bench` or `video` needs an app that is not yet installed on the phone, `romstab` automatically installs it from `./apks/` (supporting `.apk`, split-APK folders, `.apks`, `.xapk`, and `.apkm` + OBB push).
+- Pass `--auto-fetch` on `run` (or run `python -m romstab apks fetch`) to auto-download official first-party APKs (`vlc`, `mpv`, `gpstest`, `antutu`, `antutu_3d`) with SHA-256 / header verification.
+- Pass `--play-install` on `run` (or run `python -m romstab apks play-install`) on a signed-in GApps ROM to install Play-Store-only benchmarks (`3dmark`, `pcmark`, `geekbench6`, `androbench`, `cpu_throttling`) via Google Play Store and automatically cache their split APKs into `./apks/` for future Vanilla / wiped ROMs.
 
 Because benchmark apps change button labels across updates, **if `bench` reports `flow gagal di step N`**:
 

@@ -151,7 +151,8 @@ class StateGuard:
 
 # ============================================================================== ctx
 class Ctx:
-    def __init__(self, adb, run_dir, interval=5.0, temp_warn=47.0, ignore=(), use_dmesg=True, log_stream=None):
+    def __init__(self, adb, run_dir, interval=5.0, temp_warn=47.0, ignore=(), use_dmesg=True, log_stream=None,
+                 apks_dir="apks", install_apks="auto", auto_fetch=False, play_install=False):
         self.adb = adb
         self.run_dir = run_dir
         self.interval = interval
@@ -159,6 +160,10 @@ class Ctx:
         self.ignore = set(ignore or ())
         self.use_dmesg = use_dmesg
         self._out = log_stream or sys.stdout
+        self.apks_dir = apks_dir
+        self.install_apks = install_apks
+        self.auto_fetch = auto_fetch
+        self.play_install = play_install
         os.makedirs(os.path.join(run_dir, "shots"), exist_ok=True)
         self.events = EventLog(run_dir)
         self.scanner = Scanner()

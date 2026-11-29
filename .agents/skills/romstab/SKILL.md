@@ -18,7 +18,9 @@ python -m romstab doctor --json
 - **`ok: false`**: Stop immediately and tell the user what to fix (plug USB cable, accept *Allow USB debugging* dialog on phone, or specify `-s <serial>` if multiple phones are attached).
 - **`screen_lock: warn`**: Warn the user to set Screen Lock to *None / Swipe* before running `reboot` or unattended UI tests.
 - **`transport: warn` (adb over Wi-Fi)**: `toggles` automatically skips Wi-Fi/airplane; also pass `--skip monkey` so random taps cannot toggle Wi-Fi off.
-- **Benchmark checks (`flow:*`)**: Note which benchmark apps (`3dmark`, `geekbench6`, `antutu`) are installed. Remind the user once if they asked for a benchmark whose APK is not installed or whose DLC asset (e.g., 3DMark Wild Life) hasn't been downloaded yet.
+- **Benchmark checks (`flow:*`)**: `doctor` shows whether each of the 7 benchmark flows (`3dmark_wildlife`, `3dmark_wildlife_stress`, `pcmark_work`, `geekbench6_cpu`, `androbench`, `cpu_throttling_test`, `antutu`) is already on-device or cached in `./apks/` for automatic installation.
+  - Missing official-direct apps (`vlc`, `mpv`, `gpstest`, `antutu`, `antutu_3d`): run `python -m romstab apks fetch --preset essential` (or `--apps antutu,antutu_3d`) or pass `--auto-fetch` to `run`.
+  - Missing Play-Store-only apps (`3dmark`, `pcmark`, `geekbench6`, `androbench`, `cpu_throttling`): if Google Play is signed in on the phone, run `python -m romstab apks play-install` (which installs and backs up split APKs to `./apks/`); otherwise point the user to `apks/README.md` or pull once from a reference phone via `python -m romstab apks backup`.
 
 ### 2. Choose & Launch the Test Run (Background)
 Select the lightest command that satisfies the user's goal:

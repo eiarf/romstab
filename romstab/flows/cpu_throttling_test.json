@@ -1,0 +1,22 @@
+{
+  "name": "cpu_throttling_test",
+  "package": "skynet.cputhrottlingtest",
+  "description": "CPU Throttling Test app (~15 min sustained GIPS graph + throttled % readout). TEMPLATE.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 4},
+    {"action": "tap", "any": "(?i)^(ok|accept|agree|got it|allow|close)$", "timeout": 5, "optional": true},
+    {"action": "tap", "any": "(?i)^(start test|start)$", "timeout": 20},
+    {"action": "sleep", "sec": 900},
+    {"action": "tap", "any": "(?i)^(stop test|stop)$", "timeout": 10, "optional": true},
+    {"action": "sleep", "sec": 3},
+    {"action": "screenshot", "name": "cpu_throttling_test_result"},
+    {"action": "extract", "fields": {
+      "throttled_to_pct": "(?i)throttled to[^0-9]{0,20}([0-9]+)\\s*%",
+      "max_gips": "(?i)max[^0-9]{0,20}([0-9][0-9,]*)\\s*GIPS",
+      "avg_gips": "(?i)avg[^0-9]{0,20}([0-9][0-9,]*)\\s*GIPS",
+      "min_gips": "(?i)min[^0-9]{0,20}([0-9][0-9,]*)\\s*GIPS"
+    }}
+  ],
+  "thresholds": {"throttled_to_pct": {"warn_below": 65}}
+}

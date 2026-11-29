@@ -78,6 +78,10 @@ class MockAdb(Adb):
         a0 = args[0]
         if a0 == "shell":
             return 0, self._respond(args[1]), ""
+        if a0 in ("install", "install-multiple"):
+            return 0, "Performing Streamed Install\nSuccess\n", ""
+        if a0 == "push":
+            return 0, "1 file pushed.\n", ""
         if a0 == "get-state":
             return 0, "device\n", ""
         if a0 == "devices":
@@ -379,6 +383,24 @@ def run_selftest():
         lg = search_logs(dir_bad, pattern="libfoo\\.so")
         assert lg["count"] >= 1
         checks.append("search_logs")
+
+        # 4. APK bundle (.xapk) auto-install & all built-in flow schemas
+        import zipfile
+        from . import apks, ui
+        flows = ui.list_flows()
+        expect_flows = {"3dmark_wildlife", "3dmark_wildlife_stress", "pcmark_work", "geekbench6_cpu",
+                        "androbench", "cpu_throttling_test", "antutu"}
+        assert expect_flows.issubset(set(flows)), "missing flows: %s" % (expect_flows - set(flows))
+        apks_dir = os.path.join(tmp, "apks_cache")
+        os.makedirs(apks_dir, exist_ok=True)
+        xapk_p = os.path.join(apks_dir, "pcmark.xapk")
+        with zipfile.ZipFile(xapk_p, "w") as zf:
+            zf.writestr("base.apk", b"PK\x03\x04mockbase")
+            zf.writestr("split_config.arm64_v8a.apk", b"PK\x03\x04mocksplit")
+            zf.writestr("Android/obb/com.futuremark.pcmark.android.benchmark/main.1.obb", b"mockobb")
+        inst = apks.install_cached(MockAdb(), apks_dir, "com.futuremark.pcmark.android.benchmark")
+        assert inst["ok"] and inst["files"] == 2 and inst["obbs"] == 1, inst
+        checks.append("apk_bundle_installer_and_7_flows")
     finally:
         runner.Adb = orig_adb
         if orig_env is None:

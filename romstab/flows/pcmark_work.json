@@ -1,0 +1,29 @@
+{
+  "name": "pcmark_work",
+  "package": "com.futuremark.pcmark.android.benchmark",
+  "description": "PCMark for Android — Work 3.0 Performance (~10 min, WebView + MediaCodec + SQLite + PDF + Photo). Auto-downloads Work 3.0 DLC inside app if needed. TEMPLATE.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 6},
+    {"action": "tap", "any": "(?i)^(accept|agree|i agree|continue|ok|got it|allow|skip)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)^(accept|agree|i agree|continue|ok|got it|allow|skip)$", "timeout": 4, "optional": true},
+    {"action": "tap", "any": "(?i)work 3\\.0", "timeout": 30, "scroll": true, "optional": true},
+    {"action": "sleep", "sec": 3},
+    {"action": "tap", "any": "(?i)^(install|download)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)^(yes|ok|install|confirm)$", "timeout": 5, "optional": true},
+    {"action": "wait", "any": "(?i)^(run|run benchmark|start)$", "timeout": 900, "poll": 10},
+    {"action": "tap", "any": "(?i)^(run|run benchmark|start)$", "timeout": 30},
+    {"action": "sleep", "sec": 60},
+    {"action": "monitor_until", "any": "(?i)work 3\\.0 performance|web browsing|video editing|data manipulation", "timeout": 1800, "poll": 25},
+    {"action": "sleep", "sec": 5},
+    {"action": "screenshot", "name": "pcmark_work_result"},
+    {"action": "extract", "fields": {
+      "work_3_score": "(?i)work 3\\.0(?: performance)?(?: score)?[^0-9]{0,40}([0-9][0-9,]{2,})",
+      "web_browsing": "(?i)web browsing[^0-9]{0,40}([0-9][0-9,]{2,})",
+      "video_editing": "(?i)video editing[^0-9]{0,40}([0-9][0-9,]{2,})",
+      "writing": "(?i)writing[^0-9]{0,40}([0-9][0-9,]{2,})",
+      "photo_editing": "(?i)photo editing[^0-9]{0,40}([0-9][0-9,]{2,})",
+      "data_manipulation": "(?i)data manipulation[^0-9]{0,40}([0-9][0-9,]{2,})"
+    }}
+  ]
+}

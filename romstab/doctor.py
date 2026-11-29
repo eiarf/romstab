@@ -5,10 +5,11 @@ import re
 
 from . import ui
 from .adb import Adb, AdbError
+from .apks import find_cached
 from .ui import list_flows
 
 
-def doctor(serial=None, root_mode="auto"):
+def doctor(serial=None, root_mode="auto", apks_dir="apks"):
     checks = []
 
     def add(name, status, detail=""):
@@ -81,8 +82,13 @@ def doctor(serial=None, root_mode="auto"):
     installed = {l.split(":", 1)[1].strip() for l in pk.splitlines() if l.startswith("package:")}
     flows = list_flows()
     for name, f in flows.items():
-        if f.get("package"):
-            add("flow:" + name, "ok" if f["package"] in installed else "info",
-                "terinstall" if f["package"] in installed else "app %s belum terinstall" % f["package"])
+        pkg = f.get("package")
+        if pkg:
+            if pkg in installed:
+                add("flow:" + name, "ok", "terinstall di device (%s)" % pkg)
+            elif find_cached(apks_dir, pkg):
+                add("flow:" + name, "ok", "siap auto-install dari cache %s (%s)" % (apks_dir, pkg))
+            else:
+                add("flow:" + name, "info", "belum ada (%s) -> `romstab apks status`" % pkg)
     ok = not any(c["status"] == "fail" for c in checks)
     return {"ok": ok, "device": info, "serial": adb.serial, "checks": checks}

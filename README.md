@@ -43,7 +43,7 @@ The agent will automatically run `doctor --json` → launch `run` in the backgro
 | `memory` | Sequential multi-app launch pressure → background process retention %, `lmkd` / `am_kill` counts, and home launcher survival |
 | `io` | Sequential write/read throughput, 2,000 small-file ops, and **end-to-end `sha256sum`/`md5sum` data integrity verification** (with `drop_caches` when root is available) |
 | `cpu` | All-core CPU load → per-cluster sustained frequency %, peak temperatures, and thermal throttling status |
-| `bench` | Automated 3rd-party benchmark execution via JSON UI flows: **3DMark Wild Life Stress Test**, **3DMark Wild Life**, **Geekbench 6**, **AnTuTu**, or custom flows |
+| `bench` | Automated 3rd-party benchmark execution via JSON UI flows (auto-installed from `./apks/` if cached): **3DMark Wild Life Stress Test**, **3DMark Wild Life**, **PCMark Work 3.0**, **Geekbench 6**, **AndroBench**, **CPU Throttling Test**, **AnTuTu**, or custom flows |
 | `monkey` | Seeded `monkey` input stress restricted to safe system utility apps (never touches personal messaging/banking apps) |
 | `sleep` | Screen-off forced deep Doze over USB (`deviceidle force-idle deep`) or `sleep.unplugged=true` (physical USB unplug for true kernel suspend, `%/h` battery drain, `suspend_stats`, and top wakeup sources) |
 | `reboot` | Automated reboot loops → bootloop detection, boot duration, new kernel `boot_id` verification, `sys.boot.reason`, and post-boot service health |
@@ -61,7 +61,7 @@ Throughout every run (and across reboots), `romstab` streams `logcat -b all` and
 | `standard` | ~2.5–3.5 hr | Full release validation (includes `3dmark_wildlife_stress` if 3DMark is installed) |
 | `soak` | `--hours` (default `8`) | Multi-hour endurance loop across UI, radios, camera, video, RAM, CPU, monkey, I/O, and sleep, ending with 3 reboots |
 | `thermal` | ~45 min | 20-minute CPU stress + 3DMark Wild Life Stress + post-heat UI jank check |
-| `bench` | Varies | Runs all installed 3rd-party benchmark flows (`3dmark_wildlife`, `3dmark_wildlife_stress`, `geekbench6_cpu`, `antutu`) |
+| `bench` | Varies | Runs all installed / cached 3rd-party benchmark flows (`3dmark_wildlife`, `3dmark_wildlife_stress`, `pcmark_work`, `geekbench6_cpu`, `androbench`, `cpu_throttling_test`, `antutu`) |
 
 ---
 
@@ -73,15 +73,24 @@ No `pip install` required—just Python 3.8+ and `adb` in `PATH` (or `ANDROID_HO
 # Offline self-test (no Android device required; validates all 15 modules, triage, and compare)
 python -m romstab selftest
 
-# Check adb connection, root access, SELinux, thermal sysfs, lockscreen, and installed benchmark apps
+# Check adb connection, root access, SELinux, thermal sysfs, lockscreen, and benchmark/APK cache readiness
 python -m romstab doctor
+
+# Manage benchmark & companion APKs (auto-installed on clean-flashed / Vanilla ROMs!)
+python -m romstab apks status                        # see device + ./apks cache status & official URLs
+python -m romstab apks fetch --preset essential      # download official VLC, mpv, GPSTest (SHA-256 verified)
+python -m romstab apks fetch --preset heavy          # download official AnTuTu v12 + 3D plugin (~1.6 GB)
+python -m romstab apks backup                        # pull installed split APKs from a reference phone into ./apks
+python -m romstab apks play-install                  # install Play Store benchmarks on GApps ROM + backup to ./apks
+python -m romstab apks install                       # install all cached .apk / split / .apks / .xapk / .apkm to phone
 
 # List all tests, default parameters, suites, and UI flows
 python -m romstab list
 
-# Run suites or specific tests
+# Run suites or specific tests (automatically installs needed APKs cached in ./apks)
 python -m romstab run --suite quick
 python -m romstab run --suite standard
+python -m romstab run --suite bench --auto-fetch
 python -m romstab run --suite soak --hours 12
 python -m romstab run --tests cpu,bench --flows 3dmark_wildlife_stress
 python -m romstab run --tests video --set video.video_dir=D:/samples_4k --set video.player=org.videolan.vlc

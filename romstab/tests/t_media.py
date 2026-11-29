@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from ..adb import AdbError
+from ..apks import ensure_package
 
 MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/x-matroska", ".webm": "video/webm",
         ".3gp": "video/3gpp", ".mov": "video/quicktime", ".ts": "video/mp2t"}
@@ -132,14 +133,28 @@ def _media_uri(ctx, path):
 
 def _pick_player(ctx, configured):
     if configured:
+        if not ctx.is_installed(configured):
+            ensure_package(ctx, configured, apks_dir=ctx.apks_dir,
+                           auto_install=(ctx.install_apks != "off"),
+                           auto_fetch=ctx.auto_fetch, allow_play=ctx.play_install)
         return configured
+    ctx.refresh_installed()
+    for pkg in ("org.videolan.vlc", "is.xyz.mpv"):
+        if pkg in ctx.installed:
+            return pkg
     comp = ctx.resolve_action("android.intent.action.VIEW", "-d content://media/external/video/media/1 -t video/mp4")
     if comp and "Resolver" not in comp and "Chooser" not in comp and not comp.startswith("android/"):
         return comp.split("/")[0]
-    ctx.refresh_installed()
     for pkg in KNOWN_PLAYERS:
         if pkg in ctx.installed:
             return pkg
+    # Auto-install VLC or mpv from local ./apks/ cache (or fetch if --auto-fetch is enabled)
+    for cand in ("vlc", "mpv"):
+        ensured = ensure_package(ctx, cand, apks_dir=ctx.apks_dir,
+                                 auto_install=(ctx.install_apks != "off"),
+                                 auto_fetch=ctx.auto_fetch, allow_play=False)
+        if ensured:
+            return ensured
     return ""
 
 
