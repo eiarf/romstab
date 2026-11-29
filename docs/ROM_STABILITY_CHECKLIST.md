@@ -1,5 +1,7 @@
 # Checklist Stabilitas Custom ROM
 
+Checklist ini berlaku untuk ROM berbasis AOSP (LineageOS, crDroid, Evolution X, PixelOS, dll.). Urutannya mengikuti cara kerja yang disarankan: **Build → Boot → Log → Hardware → Software → Performa → Baterai → Stress → Security → Upgrade → Rilis**. Kalau hasil di satu tahap jelek, tahap sesudahnya biasanya ikut tidak valid.
+
 > [!IMPORTANT]
 > **Instruksi Eksekusi Otomatis untuk AI Agent (`romstab`)**
 > Pengujian stabilitas utama pada checklist ini dilakukan secara otomatis oleh AI menggunakan tool all-in-one **`romstab`**:
@@ -34,9 +36,6 @@
 > 6. **Pisahkan dengan jelas di laporan akhir ke user**:
 >    - Bagian yang **sudah diverifikasi otomatis** oleh `romstab` (sertakan verdict `PASS`/`WARN`/`FAIL`, link `report.html` & `report.md`, serta daftar P0/P1).
 >    - Bagian dari checklist di bawah yang **tetap wajib dicek fisik/manual** oleh user (kualitas suara telepon/VoLTE nyata, sensor fisik/FOD, kualitas foto semua lensa, navigasi GPS di jalan, m-banking/NFC tap, dan CTS Verifier).
-
-> [!NOTE]
-> Checklist ini berlaku untuk ROM berbasis AOSP (LineageOS, crDroid, Evolution X, PixelOS, dll.). Urutannya mengikuti cara kerja yang disarankan: **Build → Boot → Log → Hardware → Software → Performa → Baterai → Stress → Security → Upgrade → Rilis**. Kalau hasil di satu tahap jelek, tahap sesudahnya biasanya ikut tidak valid.
 
 ---
 
