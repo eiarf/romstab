@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "romstab"
+version = "0.1.0"
+description = "AI-drivable all-in-one stability test harness for custom Android ROMs over adb"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.8"
+dependencies = []
+keywords = ["android", "custom-rom", "lineageos", "aosp", "adb", "stability", "benchmark", "ai-agent"]
+
+[project.scripts]
+romstab = "romstab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["romstab*"]
+
+[tool.setuptools.package-data]
+romstab = ["flows/*.json"]

@@ -1,0 +1,19 @@
+{
+  "name": "geekbench6_cpu",
+  "package": "com.primatelabs.geekbench6",
+  "description": "Geekbench 6 CPU benchmark (single + multi core, kira-kira 5 menit, perlu internet untuk lihat hasil). TEMPLATE.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 5},
+    {"action": "tap", "any": "(?i)^(accept|agree|i agree|continue|ok|got it)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)run cpu benchmark", "timeout": 30, "scroll": true},
+    {"action": "sleep", "sec": 60},
+    {"action": "monitor_until", "any": "(?i)single-core score|multi-core score|single-core|multi-core", "timeout": 1500, "poll": 20},
+    {"action": "sleep", "sec": 6},
+    {"action": "screenshot", "name": "geekbench6_cpu_result"},
+    {"action": "extract", "fields": {
+      "single_core": "(?i)single-core(?: score)?[^0-9]{0,40}([0-9]{3,6})",
+      "multi_core": "(?i)multi-core(?: score)?[^0-9]{0,40}([0-9]{3,6})"
+    }}
+  ]
+}

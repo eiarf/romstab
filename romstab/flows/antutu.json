@@ -1,0 +1,23 @@
+{
+  "name": "antutu",
+  "package": "com.antutu.ABenchMark",
+  "description": "AnTuTu full benchmark (CPU/GPU/MEM/UX, kira-kira 8-10 menit). Tes 3D butuh plugin AnTuTu 3D terpisah. TEMPLATE.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 6},
+    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it)$", "timeout": 4, "optional": true},
+    {"action": "tap", "any": "(?i)^(test|test now|start test|run|start)$", "timeout": 30},
+    {"action": "sleep", "sec": 90},
+    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again", "timeout": 1800, "poll": 30},
+    {"action": "sleep", "sec": 5},
+    {"action": "screenshot", "name": "antutu_result"},
+    {"action": "extract", "fields": {
+      "total": "(?i)(?:total score|score)[^0-9]{0,30}([0-9][0-9,]{4,})",
+      "cpu": "(?i)\\bcpu\\b[^0-9]{0,20}([0-9][0-9,]{3,})",
+      "gpu": "(?i)\\bgpu\\b[^0-9]{0,20}([0-9][0-9,]{3,})",
+      "mem": "(?i)\\bmem(?:ory)?\\b[^0-9]{0,20}([0-9][0-9,]{3,})",
+      "ux": "(?i)\\bux\\b[^0-9]{0,20}([0-9][0-9,]{3,})"
+    }}
+  ]
+}

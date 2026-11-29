@@ -1,0 +1,23 @@
+{
+  "name": "3dmark_wildlife",
+  "package": "com.futuremark.dmandroid.application",
+  "description": "3DMark Wild Life benchmark (sekali jalan, kira-kira 1 menit). TEMPLATE: kalibrasi dengan `python -m romstab ui dump` jika gagal.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 6},
+    {"action": "tap", "any": "(?i)^(accept|agree|i agree|continue|ok|got it|allow|skip)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)wild life(?!.*extreme)", "timeout": 30, "scroll": true},
+    {"action": "sleep", "sec": 3},
+    {"action": "tap", "any": "(?i)^(install|download)$", "timeout": 5, "optional": true},
+    {"action": "wait", "any": "(?i)^(run|run benchmark|start)$", "timeout": 900, "poll": 10},
+    {"action": "tap", "any": "(?i)^(run|run benchmark|start)$", "timeout": 30},
+    {"action": "sleep", "sec": 45},
+    {"action": "monitor_until", "any": "(?i)score|average frame rate|fps", "timeout": 600, "poll": 15},
+    {"action": "sleep", "sec": 4},
+    {"action": "screenshot", "name": "3dmark_wildlife_result"},
+    {"action": "extract", "fields": {
+      "score": "(?i)(?:wild life[^|]*\\|\\s*)?([0-9][0-9,]{2,})",
+      "avg_fps": "(?i)([0-9]+(?:\\.[0-9]+)?)\\s*fps"
+    }}
+  ]
+}

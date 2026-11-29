@@ -1,0 +1,27 @@
+{
+  "name": "3dmark_wildlife_stress",
+  "package": "com.futuremark.dmandroid.application",
+  "description": "3DMark Wild Life Stress Test (20 loop, kira-kira 20 menit). TEMPLATE: teks tombol bisa beda per versi app; kalau gagal, kalibrasi dengan `python -m romstab ui dump`.",
+  "steps": [
+    {"action": "launch"},
+    {"action": "sleep", "sec": 6},
+    {"action": "tap", "any": "(?i)^(accept|agree|i agree|continue|ok|got it|allow|skip)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)^(accept|agree|i agree|continue|ok|got it|allow|skip)$", "timeout": 4, "optional": true},
+    {"action": "tap", "any": "(?i)wild life(?!.*extreme)", "timeout": 30, "scroll": true},
+    {"action": "sleep", "sec": 3},
+    {"action": "tap", "any": "(?i)stress test", "timeout": 15, "scroll": true, "optional": true},
+    {"action": "tap", "any": "(?i)^(install|download)$", "timeout": 5, "optional": true},
+    {"action": "wait", "any": "(?i)^(run|run stress test|start|run test)$", "timeout": 900, "poll": 10},
+    {"action": "tap", "any": "(?i)^(run|run stress test|start|run test)$", "timeout": 30},
+    {"action": "sleep", "sec": 90},
+    {"action": "monitor_until", "any": "(?i)stability|best loop|lowest loop", "timeout": 2700, "poll": 30},
+    {"action": "sleep", "sec": 4},
+    {"action": "screenshot", "name": "3dmark_wildlife_stress_result"},
+    {"action": "extract", "fields": {
+      "stability_pct": "(?i)stability[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?)\\s*%",
+      "best_loop": "(?i)best loop[^0-9]{0,40}([0-9][0-9,]*)",
+      "lowest_loop": "(?i)lowest loop[^0-9]{0,40}([0-9][0-9,]*)"
+    }}
+  ],
+  "thresholds": {"stability_pct": {"warn_below": 60}}
+}
