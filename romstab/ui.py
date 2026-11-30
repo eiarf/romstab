@@ -171,6 +171,41 @@ def load_flow(name_or_path):
     raise FileNotFoundError(name_or_path)
 
 
+def _scroll_container(adb, nodes, size):
+    """Scroll inside a UIAutomator scrollable container if present, otherwise full-screen swipe up."""
+    scr = next((n for n in (nodes or []) if n.get("scrollable") and (n["bounds"][3] - n["bounds"][1]) > 200), None)
+    if scr:
+        x1, y1, x2, y2 = scr["bounds"]
+        cx = (x1 + x2) // 2
+        adb.shell("input swipe %d %d %d %d 300" % (cx, int(y1 + (y2 - y1) * 0.78), cx, int(y1 + (y2 - y1) * 0.22)),
+                  timeout=20)
+    else:
+        swipe_dir(adb, "up", size, 300)
+
+
+def _guarded_sleep(ctx, sec, res, watch_pkgs=()):
+    t0 = time.time()
+    last_hb = res.get("_last_hb", t0)
+    gstate = res.setdefault("_guard_state", {})
+    while time.time() - t0 < sec:
+        if watch_pkgs:
+            hot, reason = ctx.check_safety_guard(gstate)
+            if hot:
+                res["thermal_cutoff"] = reason
+                for wp in watch_pkgs:
+                    ctx.adb.shell("am force-stop %s 2>/dev/null" % wp, timeout=15)
+                return False, "safety guard (%s)" % reason
+            now = time.time()
+            if now - last_hb >= 20.0:
+                last_hb = now
+                res["_last_hb"] = now
+                ctx.heartbeat("bench:%s" % res.get("name", "flow"), now - res.get("_t0", now))
+                ctx.ensure_awake()
+        rem = sec - (time.time() - t0)
+        time.sleep(min(2.5, max(0.05, rem)))
+    return True, None
+
+
 def _wait_for(ctx, st, pkg, res, require_alive=False, alive_pkgs=None):
     adb = ctx.adb
     k, pat = selector(st)
@@ -179,16 +214,24 @@ def _wait_for(ctx, st, pkg, res, require_alive=False, alive_pkgs=None):
     gone = bool(st.get("gone"))
     home_pkg = ctx.home_package() if require_alive else None
     watch_pkgs = list(alive_pkgs or ([pkg] if pkg else []))
+    gstate = res.setdefault("_guard_state", {})
     home_hits = 0
     t0 = time.time()
+    last_hb = res.get("_last_hb", t0)
     while True:
         if require_alive:
-            hot, reason = ctx.check_thermal_cutoff()
+            hot, reason = ctx.check_safety_guard(gstate)
             if hot:
                 res["thermal_cutoff"] = reason
                 for wp in watch_pkgs:
                     adb.shell("am force-stop %s 2>/dev/null" % wp, timeout=15)
-                return False, "rem darurat suhu aktif (%s)" % reason
+                return False, "safety guard (%s)" % reason
+            now = time.time()
+            if now - last_hb >= 20.0:
+                last_hb = now
+                res["_last_hb"] = now
+                ctx.heartbeat("bench:%s" % res.get("name", "flow"), now - res.get("_t0", t0), timeout)
+                ctx.ensure_awake()
         nodes = dump(adb, retries=1)
         hit = find(nodes, k, pat, int(st.get("nth", 0))) if nodes is not None else None
         if nodes is not None and (bool(hit) != gone):
@@ -215,6 +258,7 @@ def _step(ctx, pkg, st, shots_dir, res):
     adb = ctx.adb
     act = st.get("action")
     if act == "launch":
+        ctx.ensure_awake()
         p = st.get("package", pkg)
         ok = launch(adb, p)
         return ok, p
@@ -222,7 +266,10 @@ def _step(ctx, pkg, st, shots_dir, res):
         adb.shell("am force-stop %s" % st.get("package", pkg))
         return True, None
     if act == "sleep":
-        time.sleep(float(st.get("sec", 1)))
+        sec = float(st.get("sec", 1))
+        if sec > 10:
+            return _guarded_sleep(ctx, sec, res, res.get("_alive_pkgs") or ([pkg] if pkg else []))
+        time.sleep(sec)
         return True, None
     if act == "key":
         key(adb, st["key"])
@@ -241,6 +288,7 @@ def _step(ctx, pkg, st, shots_dir, res):
         input_text(adb, st["value"])
         return True, None
     if act == "tap":
+        ctx.ensure_awake()
         k, pat = selector(st)
         timeout = float(st.get("timeout", 20))
         scrolls = 0
@@ -253,9 +301,14 @@ def _step(ctx, pkg, st, shots_dir, res):
                 time.sleep(float(st.get("after", 1.5)))
                 return True, "tap %r @%s" % (n["text"] or n["desc"] or n["id"], n["center"])
             if time.time() - t0 > timeout:
+                if "fallback_xy" in st:
+                    fx, fy = resolve_xy(st["fallback_xy"][0], st["fallback_xy"][1], ctx.screen)
+                    tap_xy(adb, fx, fy)
+                    time.sleep(float(st.get("after", 1.5)))
+                    return True, "fallback_xy @(%d,%d) setelah selector %s=%r timeout" % (fx, fy, k, pat)
                 return False, "elemen %s=%r tidak ditemukan" % (k, pat)
             if st.get("scroll") and nodes is not None and scrolls < int(st.get("max_scroll", 6)):
-                swipe_dir(adb, "up", ctx.screen)
+                _scroll_container(adb, nodes, ctx.screen)
                 scrolls += 1
             time.sleep(float(st.get("poll", 1.5)))
     if act == "wait":
@@ -284,8 +337,10 @@ def _step(ctx, pkg, st, shots_dir, res):
 
 def run_flow(ctx, flow, shots_dir):
     pkg = flow.get("package")
+    now = time.time()
     res = {"name": flow.get("name"), "package": pkg, "ok": True, "steps": [], "extracted": {},
-           "screenshots": [], "crashed": False, "_alive_pkgs": flow.get("alive_packages")}
+           "screenshots": [], "crashed": False, "_alive_pkgs": flow.get("alive_packages"),
+           "_t0": now, "_last_hb": now, "_guard_state": {}}
     os.makedirs(shots_dir, exist_ok=True)
     for i, st in enumerate(flow.get("steps", [])):
         act = st.get("action")

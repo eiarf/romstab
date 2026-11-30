@@ -112,7 +112,9 @@ class StateGuard:
             self.radios = {}
 
     def prepare(self):
-        self.adb.shell("settings put global stay_on_while_plugged_in 7; settings put system screen_off_timeout 1800000")
+        self.adb.shell("svc power stayon usb 2>/dev/null; "
+                       "settings put global stay_on_while_plugged_in 7; "
+                       "settings put system screen_off_timeout 1800000")
 
     def restore_radios(self):
         r = self.radios
@@ -147,12 +149,17 @@ class StateGuard:
                     self.adb.shell("settings put %s %s %s" % (ns, k, v), timeout=15)
             except AdbError:
                 pass
+        if self.saved.get(("global", "stay_on_while_plugged_in")) in ("0", "", "null", None):
+            try:
+                self.adb.shell("svc power stayon false 2>/dev/null", timeout=15)
+            except AdbError:
+                pass
 
 
 # ============================================================================== ctx
 class Ctx:
-    def __init__(self, adb, run_dir, interval=5.0, temp_warn=44.0, max_bat_temp=45.0, max_cpu_temp=96.0,
-                 max_skin_temp=48.0, pause_charging=True, ignore=(), use_dmesg=True, log_stream=None,
+    def __init__(self, adb, run_dir, interval=5.0, temp_warn=44.0, max_bat_temp=46.0, max_cpu_temp=98.0,
+                 max_skin_temp=48.0, min_bat_pct=20, pause_charging=False, ignore=(), use_dmesg=True, log_stream=None,
                  apks_dir="apks", install_apks="auto", auto_fetch=True, play_install=True):
         self.adb = adb
         self.run_dir = run_dir
@@ -161,6 +168,7 @@ class Ctx:
         self.max_bat_temp = max_bat_temp
         self.max_cpu_temp = max_cpu_temp
         self.max_skin_temp = max_skin_temp
+        self.min_bat_pct = min_bat_pct
         self.pause_charging = pause_charging
         self.ignore = set(ignore or ())
         self.use_dmesg = use_dmesg
@@ -225,10 +233,24 @@ class Ctx:
 
     def wake_unlock(self):
         try:
+            self.sh("svc power stayon usb 2>/dev/null", timeout=15)
             self.key("WAKEUP")
             time.sleep(0.4)
             self.sh("wm dismiss-keyguard", timeout=15)
             time.sleep(0.6)
+        except AdbError:
+            pass
+
+    def ensure_awake(self):
+        """Enforce stay-awake over USB and wake/unlock display if it turned off."""
+        from .tests.t_power import display_state
+        try:
+            self.sh("svc power stayon usb 2>/dev/null", timeout=15)
+            on, _ = display_state(self)
+            if on is False:
+                self.key("WAKEUP")
+                time.sleep(0.4)
+                self.sh("wm dismiss-keyguard", timeout=15)
         except AdbError:
             pass
 
@@ -470,22 +492,85 @@ class Ctx:
                     return s
         return None
 
-    def check_thermal_cutoff(self):
-        """Return (should_abort, message) if live device temperatures cross hardware/battery safety limits."""
+    def check_safety_guard(self, state=None):
+        """Poll latest telemetry sample for thermal emergency, sustained CPU overheat, or low battery.
+
+        Aborts cleanly if:
+          * th_status >= 5 (THERMAL_STATUS_EMERGENCY / SHUTDOWN), OR
+          * temps.cpu >= max_cpu_temp (98.0°C) sustained for > 30s (or >= 103.0°C immediate), OR
+          * temps.battery >= max_bat_temp (46.0°C) / temps.skin >= max_skin_temp (48.0°C), OR
+          * bat.level < min_bat_pct (20%).
+        """
         s = self.latest_sample()
         if not s:
             return False, ""
+        now = time.time()
+        th_st = s.get("th_status") or 0
         temps = s.get("temps") or {}
-        bat = temps.get("battery")
-        skin = temps.get("skin")
+        bat_lv = (s.get("bat") or {}).get("level")
         cpu = temps.get("cpu")
-        if bat is not None and bat >= self.max_bat_temp:
-            return True, "suhu baterai %.1f°C melewati batas aman %.1f°C" % (bat, self.max_bat_temp)
-        if skin is not None and skin >= self.max_skin_temp:
-            return True, "suhu bodi/skin %.1f°C melewati batas aman %.1f°C" % (skin, self.max_skin_temp)
+        bat_t = temps.get("battery")
+        skin_t = temps.get("skin")
+
+        if bat_lv is not None and bat_lv < self.min_bat_pct:
+            return True, "baterai %d%% < %d%% (cegah kehabisan daya saat tes berat)" % (bat_lv, self.min_bat_pct)
+        if th_st >= 5:
+            return True, "th_status=%d (THERMAL_STATUS_EMERGENCY+, cpu=%s°C)" % (th_st, cpu if cpu is not None else "?")
+        if bat_t is not None and bat_t >= self.max_bat_temp:
+            return True, "suhu baterai %.1f°C >= %.1f°C" % (bat_t, self.max_bat_temp)
+        if skin_t is not None and skin_t >= self.max_skin_temp:
+            return True, "suhu skin %.1f°C >= %.1f°C" % (skin_t, self.max_skin_temp)
+        if cpu is not None and cpu >= 103.0:
+            return True, "suhu CPU kritis %.1f°C (>= 103.0°C)" % cpu
         if cpu is not None and cpu >= self.max_cpu_temp:
-            return True, "suhu CPU %.1f°C melewati batas aman %.1f°C" % (cpu, self.max_cpu_temp)
+            if state is None:
+                return True, "suhu CPU %.1f°C >= %.1f°C" % (cpu, self.max_cpu_temp)
+            since = state.setdefault("cpu_hot_since", now)
+            if now - since > 30.0:
+                return True, "suhu CPU %.1f°C >= %.1f°C bertahan %.0fs (> 30s)" % (cpu, self.max_cpu_temp, now - since)
+        elif state is not None:
+            state.pop("cpu_hot_since", None)
         return False, ""
+
+    def check_thermal_cutoff(self, state=None):
+        return self.check_safety_guard(state)
+
+    def heartbeat(self, label, elapsed_s, total_s=None):
+        s = self.latest_sample() or {}
+        temps = s.get("temps") or {}
+        cpu_c = temps.get("cpu")
+        th_st = s.get("th_status")
+        bat_lv = (s.get("bat") or {}).get("level")
+        prog = ("%ds/%ds" % (int(elapsed_s), int(total_s))) if total_s else ("%ds" % int(elapsed_s))
+        self.log("  [heartbeat] %s %s | cpu=%s°C th=%s bat=%s%%" % (
+            label, prog,
+            ("%.1f" % cpu_c) if cpu_c is not None else "?",
+            th_st if th_st is not None else "?",
+            bat_lv if bat_lv is not None else "?",
+        ))
+
+    def cooldown_if_hot(self, target_cpu_c=65.0, max_wait_s=120.0):
+        """Wait between heavy tests until CPU drops below `target_cpu_c` or `max_wait_s` elapses."""
+        s = self.latest_sample()
+        cpu_c = (s.get("temps") or {}).get("cpu") if s else None
+        if cpu_c is None or cpu_c < target_cpu_c:
+            return
+        self.log("  [cooldown] suhu CPU %.1f°C >= %.1f°C -> mendinginkan maks %ds..." % (cpu_c, target_cpu_c, int(max_wait_s)))
+        t0 = time.time()
+        last_log = t0
+        while time.time() - t0 < max_wait_s and not self.device_lost:
+            time.sleep(3.0)
+            s = self.latest_sample()
+            cpu_c = (s.get("temps") or {}).get("cpu") if s else None
+            if cpu_c is not None and cpu_c < target_cpu_c:
+                self.log("  [cooldown] suhu CPU turun ke %.1f°C setelah %.0fs" % (cpu_c, time.time() - t0))
+                return
+            if time.time() - last_log >= 15.0:
+                last_log = time.time()
+                self.log("  [cooldown] %.0fs/%ds | cpu=%s°C" % (
+                    time.time() - t0, int(max_wait_s), ("%.1f" % cpu_c) if cpu_c is not None else "?"))
+        self.log("  [cooldown] lanjut setelah %ds (cpu=%s°C)" % (
+            int(max_wait_s), ("%.1f" % cpu_c) if cpu_c is not None else "?"))
 
     @contextmanager
     def stress_power_guard(self):

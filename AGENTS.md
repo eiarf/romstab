@@ -71,9 +71,9 @@ Built-in flow templates live in `romstab/flows/`:
 - `cpu_throttling_test` (`skynet.cputhrottlingtest`)
 - `antutu` (`com.antutu.ABenchMark` + `com.antutu.benchmark.full`)
 
-### Automatic Upfront APK Provisioning & Thermal Protection
-- **Upfront APK setup (enabled by default)**: At the start of `romstab run`, `provision_for_plan` automatically installs any required benchmark/player APKs from `./apks/`, auto-downloads missing official-direct apps (`vlc`, `mpv`, `antutu` + `antutu_3d_lite` on <=4.5 GB RAM or `antutu_3d`), and uses Google Play Store (`com.android.vending`) when signed in. Pass `--no-auto-fetch` or `--no-play-install` only when offline/air-gapped.
-- **Hardware & Battery Thermal Protection (enabled by default)**: Heavy tests (`thermal_loop`, `cpu`, `bench`) automatically pause USB charging (`dumpsys battery unplug` when battery >= 35%) to avoid combined PMIC + SoC heat, run in realistic loops (`thermal_loop`: UI render + HW video encode/decode + burst), and enforce an **active thermal safety cutoff** (`--max-bat-temp 45`, `--max-cpu-temp 96`) that aborts workloads immediately if the custom ROM's thermal HAL fails to throttle.
+### Automatic Upfront APK Provisioning, Fallback, & Thermal/Battery Guards
+- **Upfront APK setup & fallback (enabled by default)**: At the start of `romstab run` (and inside `bench`), `romstab` automatically installs cached APKs from `./apks/`, downloads official-direct apps (`vlc`, `mpv`, `antutu`), and selects `antutu_3d_lite` vs `antutu_3d` based on device RAM (`<= 3.5 GB`), OpenGL ES (`< 3.2`), and Vulkan support. If a requested `play_or_cache` flow (e.g. `3dmark_wildlife_stress` in `standard`) is unavailable and `auto_fetch` is active, `bench` automatically falls back to `antutu` instead of skipping.
+- **Thermal & Battery Early-Stop Guard + Cooldown**: Long/heavy tests (`cpu`, `bench`, `monkey`) emit progress + thermal heartbeats every `20s`, enforce `svc power stayon usb`, abort cleanly before OS thermal shutdown (`th_status >= 5`, `temps.cpu >= 98.0°C` sustained `> 30s`, `temps.battery >= 46.0°C`, or `bat.level < 20%`), and run an inter-test cooldown (`temps.cpu < 65.0°C` or `120s` max) between heavy tests.
 
 Because benchmark apps change button labels across updates, **if `bench` reports `flow gagal di step N`**:
 

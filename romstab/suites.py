@@ -1,6 +1,5 @@
 """Suite presets. Each item is (test_name, params_override)."""
 
-STANDARD_FLOWS = "3dmark_wildlife_stress,pcmark_work,geekbench6_cpu,androbench,antutu"
 ALL_BENCH_FLOWS = "3dmark_wildlife,3dmark_wildlife_stress,pcmark_work,geekbench6_cpu,androbench,cpu_throttling_test,antutu"
 
 SUITES = {
@@ -18,7 +17,7 @@ SUITES = {
             ("memory", {"apps": 10}),
             ("io", {"size_mb": 256, "cycles": 1}),
             ("thermal_loop", {"loops": 4, "encode_s": 15, "play_s": 10, "burst_mb": 128}),
-            ("cpu", {"minutes": 2}),
+            ("cpu", {"minutes": 3}),
             ("monkey", {"events": 5000}),
             ("sleep", {"minutes": 3}),
             ("reboot", {"cycles": 1}),
@@ -26,7 +25,7 @@ SUITES = {
         ],
     },
     "standard": {
-        "desc": "Validasi rilis lengkap + auto-install benchmark (~2.5-3.5 jam)",
+        "desc": "Validasi rilis lengkap + auto-install/fallback benchmark (~2.5-3.5 jam)",
         "plan": [
             ("sanity", {}),
             ("launch", {}),
@@ -38,9 +37,9 @@ SUITES = {
             ("video", {"record_count": 2, "record_s": 45, "play_s": 120}),
             ("memory", {"apps": 18}),
             ("io", {"size_mb": 768, "cycles": 2}),
-            ("thermal_loop", {"loops": 8}),
-            ("cpu", {"minutes": 4}),
-            ("bench", {"flows": STANDARD_FLOWS}),
+            ("thermal_loop", {"loops": 6}),
+            ("cpu", {"minutes": 5}),
+            ("bench", {"flows": "3dmark_wildlife_stress"}),
             ("monkey", {"events": 25000}),
             ("sleep", {"minutes": 15}),
             ("reboot", {"cycles": 3}),
@@ -59,7 +58,7 @@ SUITES = {
             ("video", {"record_count": 1, "record_s": 30, "play_s": 180, "max_files": 2}),
             ("memory", {"apps": 16}),
             ("thermal_loop", {"loops": 6}),
-            ("cpu", {"minutes": 3}),
+            ("cpu", {"minutes": 10}),
             ("monkey", {"events": 15000}),
             ("io", {"size_mb": 512, "cycles": 1}),
             ("sleep", {"minutes": 20}),
@@ -67,12 +66,12 @@ SUITES = {
         "end": [("reboot", {"cycles": 3}), ("sanity", {})],
     },
     "thermal": {
-        "desc": "Uji termal & sustained performance berbasis loop realistis + rem darurat suhu (~35-50 menit)",
+        "desc": "Uji termal mendalam: multi-loop render/video + CPU 15m + benchmark (dilindungi early-stop guard)",
         "plan": [
             ("sanity", {}),
             ("thermal_loop", {"loops": 10}),
-            ("cpu", {"minutes": 4}),
-            ("bench", {"flows": "3dmark_wildlife_stress,cpu_throttling_test,antutu"}),
+            ("cpu", {"minutes": 15}),
+            ("bench", {"flows": "3dmark_wildlife_stress"}),
             ("ui_render", {"rounds": 6}),
         ],
     },

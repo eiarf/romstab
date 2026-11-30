@@ -47,12 +47,42 @@ def _battery(ctx):
     return {"level": int(lv.group(1)) if lv else None, "counter_uah": int(cc.group(1)) if cc else None}
 
 
+def display_state(ctx):
+    """Unified display ON/OFF detection across Android 8..17+ (`dumpsys display` + `dumpsys power`).
+
+    Returns (is_on: bool | None, detail: str).
+    """
+    disp = ctx.sh("dumpsys display 2>/dev/null | grep -m4 -E 'mScreenState=|DisplayState=|Display State=|Display Power: state='",
+                  timeout=20)
+    m = re.search(r"(?:mScreenState|DisplayState|Display State|Display Power: state)\s*=\s*(\w+)", disp, re.I)
+    if m:
+        st = m.group(1).upper()
+        if st == "ON":
+            return True, "display=" + st
+        if st in ("OFF", "DOZE", "DOZE_SUSPEND"):
+            return False, "display=" + st
+
+    pwr = ctx.sh("dumpsys power 2>/dev/null | grep -m4 -E 'Display Power: state=|mWakefulness='", timeout=20)
+    mp = re.search(r"Display Power: state=(\w+)", pwr, re.I)
+    if mp:
+        st = mp.group(1).upper()
+        if st == "ON":
+            return True, "power_display=" + st
+        if st in ("OFF", "DOZE", "DOZE_SUSPEND"):
+            return False, "power_display=" + st
+    mw = re.search(r"mWakefulness=(\w+)", pwr)
+    if mw:
+        wk = mw.group(1)
+        if wk == "Awake":
+            return True, "wakefulness=" + wk
+        if wk in ("Asleep", "Dozing"):
+            return False, "wakefulness=" + wk
+    return None, "unknown"
+
+
 def _display_on(ctx):
-    out = ctx.sh("{ dumpsys power; dumpsys display; } 2>/dev/null | "
-                 "grep -E 'mWakefulness=|Display Power: state=|mScreenState=|Display State='", timeout=20)
-    if re.search(r"(?:Display Power: state=|mScreenState=|Display State=)ON\b", out, re.I):
-        return True
-    return "mWakefulness=Awake" in out
+    on, _ = display_state(ctx)
+    return bool(on)
 
 
 def sleep(ctx, res, p):

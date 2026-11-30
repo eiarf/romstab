@@ -10,12 +10,12 @@
   "steps": [
     {"action": "launch"},
     {"action": "sleep", "sec": 6},
-    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "timeout": 6, "optional": true},
-    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "timeout": 4, "optional": true},
-    {"action": "tap", "any": "(?i)^(test|test now|install&test|start test|run|start)$", "timeout": 30},
-    {"action": "tap", "any": "(?i)^(ok|allow|confirm|continue|install)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "scroll": true, "max_scroll": 4, "timeout": 10, "optional": true},
+    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "timeout": 5, "optional": true},
+    {"action": "tap", "any": "(?i)^(test|test now|install&test|start test|run|start)$", "scroll": true, "max_scroll": 3, "timeout": 30},
+    {"action": "tap", "any": "(?i)^(ok|allow|confirm|continue|install|while using the app)$", "timeout": 6, "optional": true},
     {"action": "sleep", "sec": 90},
-    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again", "timeout": 2100, "poll": 25},
+    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again", "timeout": 2100, "poll": 20},
     {"action": "sleep", "sec": 5},
     {"action": "screenshot", "name": "antutu_result"},
     {"action": "extract", "fields": {

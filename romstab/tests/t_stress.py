@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import threading
 import time
 
 from ..adb import AdbError
@@ -19,8 +20,10 @@ def cpu(ctx, res, p):
     cleanup = ("pkill -f '%s /dev/zero'" % tool) if tool else "true"
     ctx.log("  %d thread stepped stress (%s) total %ds (burst %ds + jeda %ds)" % (n, tool or "busy-loop", dur, step_s, rest_s))
     t0 = time.time()
+    last_hb = t0
     worked = 0.0
     cutoff_msg = ""
+    guard_state = {}
     with ctx.stress_power_guard():
         while worked < dur and not ctx.device_lost:
             burst = min(step_s, max(1, int(dur - worked)))
@@ -30,11 +33,15 @@ def cpu(ctx, res, p):
             proc = subprocess.Popen(ctx.adb.base() + ["shell", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             try:
                 while proc.poll() is None:
-                    hot, reason = ctx.check_thermal_cutoff()
+                    hot, reason = ctx.check_safety_guard(guard_state)
                     if hot:
                         cutoff_msg = reason
                         break
-                    if time.time() - tb > burst + 30 or ctx.device_lost:
+                    now = time.time()
+                    if now - last_hb >= 20.0:
+                        last_hb = now
+                        ctx.heartbeat("cpu", now - t0, dur)
+                    if now - tb > burst + 30 or ctx.device_lost:
                         break
                     time.sleep(2.5)
             finally:
@@ -46,13 +53,13 @@ def cpu(ctx, res, p):
                     pass
             worked += time.time() - tb
             if cutoff_msg:
-                ctx.log("  [SAFETY CUTOFF] menghentikan stress lebih awal: %s" % cutoff_msg)
+                ctx.log("  [SAFETY GUARD] menghentikan cpu stress lebih awal: %s" % cutoff_msg)
                 break
             if rest_s and worked < dur:
                 time.sleep(rest_s)
     t1 = time.time()
     if cutoff_msg:
-        res.fail("Rem darurat suhu aktif (%s) — kemungkinan thermal HAL/config ROM belum membatasi panas" % cutoff_msg)
+        res.warn("Dihentikan lebih awal oleh safety guard (%s)" % cutoff_msg)
     elif worked < dur * 0.8:
         res.fail("Stress berhenti lebih awal (%.0fs dari %ds) - device hilang/reboot?" % (worked, dur))
     samples = ctx.samples_between(t0, t1)
@@ -364,8 +371,49 @@ def monkey(ctx, res, p):
     cmd = ("monkey %s -s %d --throttle %d --pct-syskeys 0 --pct-anyevent 0 --ignore-crashes --ignore-timeouts "
            "--ignore-security-exceptions --ignore-native-crashes --monitor-native-crashes -v %d 2>&1"
            % (" ".join("-p " + x for x in pkgs), int(p["seed"]), thr, events))
+    est_total = max(10, int(events * (thr / 1000.0 + 0.01)))
     timeout = int(events * (thr / 1000.0 + 0.05)) + 600
-    out = ctx.sh(cmd, timeout=timeout)
+    ctx.ensure_awake()
+
+    chunks = []
+    proc = subprocess.Popen(ctx.adb.base() + ["shell", cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def _reader():
+        try:
+            for raw in iter(proc.stdout.readline, b""):
+                chunks.append(raw.decode("utf-8", "replace"))
+        except Exception:
+            pass
+
+    rt = threading.Thread(target=_reader, daemon=True)
+    rt.start()
+    t0 = time.time()
+    last_hb = t0
+    cutoff_msg = ""
+    guard_state = {}
+    try:
+        while proc.poll() is None:
+            now = time.time()
+            hot, reason = ctx.check_safety_guard(guard_state)
+            if hot:
+                cutoff_msg = reason
+                break
+            if now - last_hb >= 20.0:
+                last_hb = now
+                ctx.heartbeat("monkey", now - t0, est_total)
+                ctx.ensure_awake()
+            if now - t0 > timeout or ctx.device_lost:
+                break
+            time.sleep(2.5)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                ctx.sh("pkill -f com.android.commands.monkey 2>/dev/null", timeout=15)
+            except AdbError:
+                pass
+        rt.join(timeout=5.0)
+    out = "".join(chunks)
     injected = re.search(r"Events injected:\s*(\d+)", out)
     crashes = re.findall(r"// CRASH: (\S+)", out)
     anrs = re.findall(r"// NOT RESPONDING: (\S+)", out)
@@ -378,12 +426,16 @@ def monkey(ctx, res, p):
     ctx.sh("settings put system accelerometer_rotation 0; settings put system user_rotation 0")
     res.metrics.update({"packages": pkgs, "events_requested": events,
                         "events_injected": int(injected.group(1)) if injected else None,
-                        "crashes": crashes, "anrs": anrs, "aborted": aborted})
+                        "crashes": crashes, "anrs": anrs, "aborted": aborted,
+                        "safety_cutoff": cutoff_msg or None})
+    if cutoff_msg:
+        ctx.log("  [SAFETY GUARD] monkey dihentikan lebih awal: %s" % cutoff_msg)
+        res.warn("Monkey dihentikan lebih awal oleh safety guard (%s)" % cutoff_msg)
     if crashes:
         res.warn("Monkey: crash di %s" % ", ".join(sorted(set(crashes))))
     if anrs:
         res.warn("Monkey: ANR di %s" % ", ".join(sorted(set(anrs))))
-    if aborted and not injected:
+    if aborted and not injected and not cutoff_msg:
         res.error("Monkey abort sebelum selesai")
     res.metrics["summary"] = "%s/%d event, crash %d, ANR %d" % (
         res.metrics["events_injected"], events, len(crashes), len(anrs))

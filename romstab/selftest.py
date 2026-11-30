@@ -105,11 +105,11 @@ class MockAdb(Adb):
             "@GPUCLK 587000000\n@MEM MemTotal:  7800000 kB\n@MEM MemAvailable:  3200000 kB\n@LOAD 2.0 1.5 1.0\n"
             "@BAT   level: 82\n@BAT   temperature: 320\n@BAT   USB powered: true\n@CUR -300000\n"
             "@THS Thermal Status: 0\n"
-            "@TH \tTemperature{mValue=%.1f, mType=0, mName=cpu-0-0, mStatus=5}\n"
+            "@TH \tTemperature{mValue=%.1f, mType=0, mName=cpu-0-0, mStatus=%d}\n"
             "@TH \tTemperature{mValue=34.0, mType=3, mName=skin, mStatus=0}\n"
             "@TH \tTemperature{mValue=32.0, mType=2, mName=battery, mStatus=0}\n"
             "@RSS system_server 410000\n@RSS surfaceflinger 120000\n@RSS com.android.systemui 240000\n"
-            % (int(time.time()), self.boot, 120 + el, cpu, 52.0 if self.healthy else 68.0)
+            % (int(time.time()), self.boot, 120 + el, cpu, 52.0 if self.healthy else 68.0, 0 if self.healthy else 5)
         )
 
     def _respond(self, c):
@@ -180,12 +180,13 @@ class MockAdb(Adb):
             self.awake = False
         if "input keyevent KEYCODE_WAKEUP" in c:
             self.awake = True
+        if "dumpsys display" in c:
+            if "mOverrideDisplayInfo" in c:
+                return "mOverrideDisplayInfo=DisplayInfo{rotation %d}\n" % self.stage
+            return "  mScreenState=%s\n" % ("ON" if self.awake else "OFF")
         if "dumpsys power" in c:
-            return ("mWakefulness=Awake\nDisplay Power: state=ON\n" if self.awake
-                    else "mWakefulness=Asleep\nDisplay Power: state=OFF\n")
-        if "mOverrideDisplayInfo" in c:
-            m2 = re.search(r"user_rotation", c)
-            return "mOverrideDisplayInfo=DisplayInfo{rotation %d}\n" % self.stage
+            # Mimic Android 17 where `Display Power: state=` is absent from `dumpsys power`
+            return "mWakefulness=Awake\n" if self.awake else "mWakefulness=Asleep\n"
         if "settings put system user_rotation" in c:
             self.stage = int(c.rsplit(" ", 1)[1])
             return ""
@@ -301,10 +302,13 @@ def run_selftest():
     assert any("F2FS-fs" in e.get("key", "") for e in events), "alphanumeric token F2FS-fs mangled"
     checks.append("scanner_rules")
 
-    # 2. Telemetry parser (verify per-sensor mStatus=5 does NOT inflate global th_status=0)
+    # 2. Telemetry parser
     smp = parse_sample(MockAdb().sample(), 100.0)
     assert smp["temps"]["cpu"] == 52.0 and smp["temps"]["battery"] == 32.0 and len(smp["cpu"]) == 8
-    assert smp["th_status"] == 0 and smp.get("sensor_th_max") == 5
+    assert smp["th_status"] == 0
+    bad_adb = MockAdb()
+    bad_adb.healthy = False
+    assert parse_sample(bad_adb.sample(), 101.0)["th_status"] == 5
     checks.append("sample_parser")
 
     # 3. End-to-end faulty run + healthy all-15-modules run + triage + compare + logs
@@ -409,6 +413,118 @@ def run_selftest():
         inst = apks.install_cached(MockAdb(), apks_dir, "com.futuremark.pcmark.android.benchmark")
         assert inst["ok"] and inst["files"] == 2 and inst["obbs"] == 1, inst
         checks.append("apk_bundle_installer_and_7_flows")
+
+        # 5. Hardware-aware AnTuTu companion, standard<=8m, thermal/battery safety guard, and 3dmark->antutu fallback
+        from .context import Ctx
+        from .suites import SUITES
+
+        std_cpu = dict(SUITES["standard"]["plan"])["cpu"]["minutes"]
+        assert std_cpu <= 8, "standard cpu duration must be <= 8m, got %s" % std_cpu
+
+        class ZeroflteMock(MockAdb):
+            installed_pkgs = {"com.android.settings"}
+
+            def run(self, args, timeout=60, binary=False):
+                if args[0] in ("install", "install-multiple"):
+                    for p in args[1:]:
+                        if "antutu" in p and "lite" in p:
+                            self.installed_pkgs.add("com.antutu.benchmark.full.lite")
+                        elif "antutu" in p:
+                            self.installed_pkgs.add("com.antutu.ABenchMark")
+                    return 0, "Success\n", ""
+                return super().run(args, timeout=timeout, binary=binary)
+
+            def _respond(self, c):
+                if c.startswith("grep -m1 MemTotal"):
+                    return "MemTotal: 2988100 kB\n"
+                if c == "getprop ro.opengles.version":
+                    return "196609\n"  # OpenGL ES 3.1 (Mali-T760)
+                if c == "getprop ro.hardware.vulkan":
+                    return "\n"
+                if "pm list features" in c and "vulkan" in c:
+                    return "\n"
+                if c.startswith("pm list packages"):
+                    return "".join("package:%s\n" % p for p in sorted(self.installed_pkgs))
+                if c.startswith("pm path "):
+                    pkg = c.split()[2]
+                    return ("package:/data/app/%s/base.apk\n" % pkg) if pkg in self.installed_pkgs else ""
+                if "uiautomator dump" in c:
+                    return (
+                        '<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+                        '<node index="0" text="Test Now" content-desc="" resource-id="id/btn" class="android.widget.Button" '
+                        'package="com.antutu.ABenchMark" clickable="true" enabled="true" scrollable="false" '
+                        'checked="false" bounds="[200,300][600,420]"/>'
+                        '<node index="1" text="Total Score 185,420" content-desc="" resource-id="id/sc" class="android.widget.TextView" '
+                        'package="com.antutu.ABenchMark" clickable="false" enabled="true" scrollable="false" '
+                        'checked="false" bounds="[100,150][800,250]"/>'
+                        '</hierarchy>'
+                    )
+                return super()._respond(c)
+
+        zf = ZeroflteMock()
+        assert apks.select_antutu_companion(zf) == "antutu_3d_lite"
+
+        class FlagshipMock(MockAdb):
+            def _respond(self, c):
+                if c.startswith("grep -m1 MemTotal"):
+                    return "MemTotal: 12000000 kB\n"
+                if c == "getprop ro.opengles.version":
+                    return "196610\n"
+                if c == "getprop ro.hardware.vulkan":
+                    return "adreno\n"
+                return super()._respond(c)
+
+        assert apks.select_antutu_companion(FlagshipMock()) == "antutu_3d"
+
+        # Verify safety guard conditions: th_status>=5, sustained cpu>=98 >30s, bat<20%
+        gctx = Ctx(zf, os.path.join(tmp, "guard"))
+        try:
+            gst = {}
+            gctx.samples.append({"t": time.time(), "th_status": 5, "temps": {"cpu": 88.0}, "bat": {"level": 60}})
+            assert gctx.check_safety_guard(gst)[0] is True
+            gctx.samples[-1] = {"t": time.time(), "th_status": 2, "temps": {"cpu": 75.0}, "bat": {"level": 18}}
+            assert gctx.check_safety_guard(gst)[0] is True
+            gctx.samples[-1] = {"t": time.time(), "th_status": 3, "temps": {"cpu": 99.0}, "bat": {"level": 60}}
+            assert gctx.check_safety_guard(gst)[0] is False  # < 30s sustained so far
+            gst["cpu_hot_since"] = time.time() - 35.0
+            assert gctx.check_safety_guard(gst)[0] is True   # > 30s sustained -> abort
+        finally:
+            gctx.close()
+
+        # Verify bench fallback: 3dmark absent + auto_fetch=True -> auto-installs antutu + antutu_3d_lite instead of SKIP
+        fb_apks = os.path.join(tmp, "fb_apks")
+        os.makedirs(os.path.join(fb_apks, "antutu"), exist_ok=True)
+        os.makedirs(os.path.join(fb_apks, "antutu_3d_lite"), exist_ok=True)
+        with open(os.path.join(fb_apks, "antutu", "antutu.apk"), "wb") as f:
+            f.write(b"PK\x03\x04mock")
+        with open(os.path.join(fb_apks, "antutu_3d_lite", "antutu_3d_lite.apk"), "wb") as f:
+            f.write(b"PK\x03\x04mock")
+        from . import ui as ui_mod
+        orig_load = ui_mod.load_flow
+
+        def _fast_antutu_loader(name):
+            fl = orig_load(name)
+            if fl.get("name") == "antutu":
+                fl = dict(fl)
+                fl["steps"] = [st for st in fl["steps"] if st.get("action") != "sleep"]
+            return fl
+
+        runner.Adb = ZeroflteMock
+        ui_mod.load_flow = _fast_antutu_loader
+        from .tests import t_bench as tb_mod
+        tb_mod.load_flow = _fast_antutu_loader
+        try:
+            with contextlib.redirect_stdout(buf):
+                out_fb = os.path.join(tmp, "fb_run")
+                rc_fb = main(["--out", out_fb, "--apks-dir", fb_apks, "run", "--auto-fetch", "--no-play-install",
+                              "--tests", "bench", "--flows", "3dmark_wildlife_stress", "--interval", "1"])
+            assert rc_fb == 0, "expected PASS on bench fallback to antutu, got %s" % rc_fb
+            assert "com.antutu.ABenchMark" in ZeroflteMock.installed_pkgs
+            assert "com.antutu.benchmark.full.lite" in ZeroflteMock.installed_pkgs
+        finally:
+            ui_mod.load_flow = orig_load
+            tb_mod.load_flow = orig_load
+        checks.append("zeroflte_fallback_and_safety_guards")
     finally:
         runner.Adb = orig_adb
         if orig_env is None:

@@ -219,32 +219,24 @@ def ui_render(ctx, res, p):
 
 
 # ===================================================================== screen
-def _power_state(ctx):
-    out = ctx.sh("{ dumpsys power; dumpsys display; } 2>/dev/null | "
-                 "grep -E 'mWakefulness=|Display Power: state=|mScreenState=|Display State='", timeout=20)
-    w = re.search(r"mWakefulness=(\w+)", out)
-    d = re.search(r"(?:Display Power: state=|mScreenState=|Display State=)(\w+)", out)
-    wv = w.group(1) if w else "?"
-    dv = d.group(1).upper() if d else ("ON" if wv == "Awake" else ("OFF" if wv in ("Asleep", "Dozing") else "?"))
-    return wv, dv
-
-
 def screen(ctx, res, p):
+    from .t_power import display_state
+
     n = int(p["cycles"])
     off_fail = on_fail = 0
     lat = []
     for i in range(n):
         ctx.key("SLEEP")
         time.sleep(float(p["off_s"]))
-        w, d = _power_state(ctx)
-        if w == "Awake" and d == "ON":
+        is_on, detail = display_state(ctx)
+        if is_on is True:
             off_fail += 1
         t = time.time()
         ctx.key("WAKEUP")
         ok = False
         while time.time() - t < 6:
-            w, d = _power_state(ctx)
-            if w == "Awake" and d == "ON":
+            is_on, detail = display_state(ctx)
+            if is_on is True:
                 ok = True
                 break
             time.sleep(0.3)
@@ -252,7 +244,7 @@ def screen(ctx, res, p):
             lat.append(time.time() - t)
         else:
             on_fail += 1
-            ctx.log("  siklus %d: layar TIDAK menyala (wakefulness=%s display=%s)" % (i + 1, w, d))
+            ctx.log("  siklus %d: layar TIDAK menyala (%s)" % (i + 1, detail))
             ctx.key("WAKEUP")
         time.sleep(float(p["on_s"]))
         if ctx.device_lost:

@@ -515,15 +515,40 @@ def play_install(adb, apks_dir, keys, timeout_per_app=600, backup_after=True, lo
     return {"ok": all(v.get("ok") for v in results.values()), "results": results}
 
 
+def select_antutu_companion(adb):
+    """Select `antutu_3d_lite` vs `antutu_3d` based on device RAM, OpenGL ES version, and Vulkan support.
+
+    Uses `antutu_3d_lite` if RAM <= 3.5 GB OR OpenGL ES < 3.2 OR device lacks Vulkan hardware support
+    (e.g., Samsung SM-G920F / zeroflte: ~3 GB RAM, Mali-T760 OpenGL ES 3.1, no Vulkan).
+    """
+    m = re.search(r"MemTotal:\s*(\d+)", adb.shell("grep -m1 MemTotal /proc/meminfo 2>/dev/null", timeout=10))
+    mem_kb = int(m.group(1)) if m else 8000000
+    low_ram = mem_kb <= int(3.5 * 1024 * 1024)
+
+    gles_prop = adb.getprop("ro.opengles.version")
+    gles_lt_32 = False
+    if gles_prop.isdigit():
+        # Packed (major << 16) | minor: 0x00030002 == 196610 is OpenGL ES 3.2
+        gles_lt_32 = int(gles_prop) < 196610
+    else:
+        sf = adb.shell("dumpsys SurfaceFlinger 2>/dev/null | grep -m1 GLES", timeout=15)
+        mg = re.search(r"OpenGL ES (\d+)\.(\d+)", sf)
+        if mg:
+            gles_lt_32 = (int(mg.group(1)), int(mg.group(2))) < (3, 2)
+
+    vk_prop = adb.getprop("ro.hardware.vulkan")
+    feats = adb.shell("pm list features 2>/dev/null | grep -i vulkan", timeout=15)
+    has_vulkan = bool(vk_prop) or ("android.hardware.vulkan.version" in feats) or ("android.hardware.vulkan.level" in feats)
+
+    if low_ram or gles_lt_32 or not has_vulkan:
+        return "antutu_3d_lite"
+    return "antutu_3d"
+
+
 def _companions_for(adb, key, spec, apks_dir):
-    comps = list(spec.get("companion", ()))
     if key == "antutu":
-        m = re.search(r"MemTotal:\s*(\d+)", adb.shell("grep -m1 MemTotal /proc/meminfo 2>/dev/null", timeout=10))
-        mem_kb = int(m.group(1)) if m else 8000000
-        if mem_kb <= 4600000:
-            # <= ~4.5 GB RAM (e.g. 3 GB Galaxy S6 zeroflte): prefer 3D Lite so 3D scenes don't OOM
-            return ["antutu_3d_lite"] if (find_cached(apks_dir, "antutu_3d_lite") or not find_cached(apks_dir, "antutu_3d")) else ["antutu_3d"]
-    return comps
+        return [select_antutu_companion(adb)]
+    return list(spec.get("companion", ()))
 
 
 def ensure_package(ctx, pkg, apks_dir="apks", auto_install=True, auto_fetch=True, allow_play=True):
@@ -624,6 +649,8 @@ def provision_for_plan(ctx, plan_items):
         if not has_vending:
             ctx.log("  [info] Google Play Store tidak ada di ROM ini (Vanilla): memakai cache ./apks & unduhan resmi langsung")
         seen_pkgs = set()
+        any_ready = False
+        had_play_only_miss = False
         for fname in dict.fromkeys(bench_flows):
             try:
                 flow = ui.load_flow(fname)
@@ -635,6 +662,15 @@ def provision_for_plan(ctx, plan_items):
             seen_pkgs.add(pkg)
             got = ensure_package(ctx, pkg, apks_dir=ctx.apks_dir, auto_install=True,
                                  auto_fetch=ctx.auto_fetch, allow_play=play_usable)
-            if not got and play_usable:
-                # If Play Store is not signed in, don't retry Play Store for every remaining app
-                play_usable = False
+            if got:
+                any_ready = True
+            else:
+                key = PKG_TO_KEY.get(pkg, pkg)
+                if CATALOG.get(key, {}).get("source") == "play_or_cache":
+                    had_play_only_miss = True
+                if play_usable:
+                    play_usable = False
+        if not any_ready and had_play_only_miss and ctx.auto_fetch:
+            ctx.log("  [fallback] app play_or_cache belum tersedia -> menyiapkan fallback resmi: antutu")
+            ensure_package(ctx, "com.antutu.ABenchMark", apks_dir=ctx.apks_dir,
+                           auto_install=True, auto_fetch=True, allow_play=False)

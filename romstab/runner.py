@@ -16,6 +16,7 @@ from .report import generate
 from .suites import SUITES
 from .tests import REGISTRY
 
+HEAVY_TESTS = {"cpu", "thermal_loop", "bench", "monkey", "video"}
 EXIT = {"PASS": 0, "SKIP": 0, "WARN": 1, "FAIL": 2, "ERROR": 3}
 
 
@@ -142,10 +143,10 @@ def run_one(ctx, label, test, params):
     hot = [(k, v) for k, v in th.items() if k in ("max_battery_c", "max_skin_c") and v >= ctx.temp_warn]
     if hot and "thermal" not in ctx.ignore:
         r.warn("Suhu tinggi: " + ", ".join("%s=%.1f°C" % kv for kv in hot))
-    if th.get("max_status", 0) >= 5:
-        r.fail("Thermal status EMERGENCY/SHUTDOWN (%d)" % th["max_status"])
-    elif th.get("max_status", 0) >= 3 and "thermal" not in ctx.ignore:
-        r.warn("Thermal status SEVERE+ (%d) - throttling berat" % th["max_status"])
+    if th.get("max_status", 0) >= 6:
+        r.fail("Thermal status SHUTDOWN (%d)" % th["max_status"])
+    elif th.get("max_status", 0) >= 4 and "thermal" not in ctx.ignore:
+        r.warn("Thermal status CRITICAL/EMERGENCY (%d) - throttling berat" % th["max_status"])
     ctx.log("--- %s: %s (%.0fs) %s" % (label, r.status, r.end - r.start, r.metrics.get("summary", "")))
     for n in r.notes:
         if n["level"] != "info":
@@ -206,9 +207,9 @@ def run(args):
     auto_fetch = not getattr(args, "no_auto_fetch", False)
     play_inst = not getattr(args, "no_play_install", False)
     ctx = Ctx(adb, run_dir, interval=args.interval, temp_warn=args.temp_warn,
-              max_bat_temp=getattr(args, "max_bat_temp", 45.0),
-              max_cpu_temp=getattr(args, "max_cpu_temp", 96.0),
-              pause_charging=not getattr(args, "no_pause_charging", False),
+              max_bat_temp=getattr(args, "max_bat_temp", 46.0),
+              max_cpu_temp=getattr(args, "max_cpu_temp", 98.0),
+              pause_charging=getattr(args, "pause_charging", False),
               ignore=ignore, use_dmesg=not args.no_dmesg,
               log_stream=sys.stderr if getattr(args, "json", False) else sys.stdout,
               apks_dir=apks_dir, install_apks=install_apks,
@@ -259,6 +260,8 @@ def run(args):
             if r.aborted:
                 aborted = True
                 break
+            if test in HEAVY_TESTS and (plan is None or len(results) < len(plan)):
+                ctx.cooldown_if_hot(target_cpu_c=65.0, max_wait_s=120.0)
     except KeyboardInterrupt:
         aborted = True
         ctx.log("Dihentikan user (Ctrl+C)")

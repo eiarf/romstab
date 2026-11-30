@@ -422,10 +422,10 @@ def main(argv=None):
     r.add_argument("--hours", type=float, help="durasi suite soak (jam)")
     r.add_argument("--interval", type=float, default=5.0, help="interval sampling telemetri (detik)")
     r.add_argument("--temp-warn", type=float, default=44.0, help="ambang WARN suhu baterai/skin (°C)")
-    r.add_argument("--max-bat-temp", type=float, default=45.0, help="rem darurat (safety cutoff) suhu baterai (°C)")
-    r.add_argument("--max-cpu-temp", type=float, default=96.0, help="rem darurat (safety cutoff) suhu CPU (°C)")
-    r.add_argument("--no-pause-charging", action="store_true",
-                   help="jangan pause USB charging sementara saat stress/benchmark")
+    r.add_argument("--max-bat-temp", type=float, default=46.0, help="rem darurat (safety cutoff) suhu baterai (°C)")
+    r.add_argument("--max-cpu-temp", type=float, default=98.0, help="rem darurat suhu CPU bertahan >30s (°C)")
+    r.add_argument("--pause-charging", action="store_true",
+                   help="opsional: pause USB charging sementara saat stress (default: tetap charge agar tidak drop daya)")
     r.add_argument("--ignore", help="kategori event yang tidak menaikkan status: avc,vintf,pid,thermal,dropbox,...")
     r.add_argument("--no-dmesg", action="store_true", help="jangan stream dmesg walau root tersedia")
     r.add_argument("--install-apks", choices=["auto", "all", "off"], default="auto",
