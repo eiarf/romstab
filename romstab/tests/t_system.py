@@ -220,10 +220,13 @@ def ui_render(ctx, res, p):
 
 # ===================================================================== screen
 def _power_state(ctx):
-    out = ctx.sh("dumpsys power | grep -E 'mWakefulness=|Display Power: state='", timeout=20)
+    out = ctx.sh("{ dumpsys power; dumpsys display; } 2>/dev/null | "
+                 "grep -E 'mWakefulness=|Display Power: state=|mScreenState=|Display State='", timeout=20)
     w = re.search(r"mWakefulness=(\w+)", out)
-    d = re.search(r"Display Power: state=(\w+)", out)
-    return (w.group(1) if w else "?"), (d.group(1) if d else "?")
+    d = re.search(r"(?:Display Power: state=|mScreenState=|Display State=)(\w+)", out)
+    wv = w.group(1) if w else "?"
+    dv = d.group(1).upper() if d else ("ON" if wv == "Awake" else ("OFF" if wv in ("Asleep", "Dozing") else "?"))
+    return wv, dv
 
 
 def screen(ctx, res, p):

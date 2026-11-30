@@ -19,9 +19,8 @@ Checklist ini berlaku untuk ROM berbasis AOSP (LineageOS, crDroid, Evolution X, 
 >    - Jika `ok: false` (device belum tercolok / `unauthorized`), berhenti dan minta user menerima dialog *Allow USB debugging* di HP.
 >    - Jika `screen_lock` berstatus `warn`, minta user mematikan PIN/pola sementara agar tes UI & pasca-reboot berjalan tanpa tertahan lockscreen.
 >    - Pastikan koneksi memakai **kabel USB** (jika via adb Wi-Fi, lewati `monkey` dengan `--skip monkey`).
->    - **Auto-install APK benchmark & player**: `romstab` otomatis meng-install APK/split-APK/bundle (`.apk`, `.apks`, `.xapk`, `.apkm`) dari folder `apks/` sebelum menjalankan tes. Jika cache belum lengkap:
->      - `python -m romstab apks fetch --preset essential` (download resmi VLC, mpv, GPSTest terverifikasi SHA-256) atau `--apps antutu,antutu_3d`.
->      - `python -m romstab apks play-install` (jika ROM punya Play Store yang sudah login: otomatis install 3DMark, PCMark, Geekbench 6, AndroBench, & CPU Throttling Test lalu mem-backup split APK-nya ke `apks/` untuk clean flash berikutnya), atau tarik dari HP referensi lewat `python -m romstab apks backup`.
+>    - **Auto-install APK benchmark & player (jalan otomatis di awal `run`)**: saat `romstab run` dimulai, script otomatis meng-install APK/split-APK/bundle dari `./apks/`, mengunduh otomatis APK resmi (`VLC`, `mpv`, `AnTuTu` + `3D Lite`/`3D`), dan memakai Play Store bila tersedia & sudah login.
+>    - **Proteksi Termal Aman**: tes termal menggunakan sistem **loop pendek realistis (`thermal_loop`: render UI + encode/decode video + burst singkat)**, **auto-pause USB charging** sementara (jika baterai ≥ 35%), serta **rem darurat suhu aktif** (otomatis menghentikan beban jika baterai ≥ 45 °C atau CPU ≥ 96 °C).
 > 3. **Jalankan pengujian otomatis di background** (jangan pakai loop `sleep` manual; pantau progres lewat `python -m romstab status --json`):
 >    - Cek cepat semua subsistem (~40 menit): `python -m romstab run --suite quick`
 >    - Validasi rilis lengkap (~3 jam + 3DMark Wild Life Stress): `python -m romstab run --suite standard`

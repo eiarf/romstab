@@ -49,13 +49,16 @@ def bench(ctx, res, p):
         ran += 1
         ctx.log("  flow %s (%s)" % (fname, flow.get("description", "")[:80]))
         t0 = time.time()
-        r = run_flow(ctx, flow, os.path.join(ctx.run_dir, "shots"))
+        with ctx.stress_power_guard():
+            r = run_flow(ctx, flow, os.path.join(ctx.run_dir, "shots"))
         samples = ctx.samples_between(t0, time.time())
         r["thermal"] = ctx.thermal_summary(samples)
         r["freq"] = ctx.freq_analysis(samples)
         r["duration_s"] = round(time.time() - t0)
         out[fname] = r
-        if r.get("crashed"):
+        if r.get("thermal_cutoff"):
+            res.fail("%s: dihentikan oleh rem darurat suhu (%s)" % (fname, r["thermal_cutoff"]))
+        elif r.get("crashed"):
             res.fail("%s: app benchmark mati di tengah jalan (crash/GPU driver?)" % fname)
         elif not r["ok"]:
             res.warn("%s: flow gagal di step %s (%s). Kalibrasi: `python -m romstab ui dump`, lalu edit %s"

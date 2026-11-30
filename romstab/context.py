@@ -151,12 +151,17 @@ class StateGuard:
 
 # ============================================================================== ctx
 class Ctx:
-    def __init__(self, adb, run_dir, interval=5.0, temp_warn=47.0, ignore=(), use_dmesg=True, log_stream=None,
-                 apks_dir="apks", install_apks="auto", auto_fetch=False, play_install=False):
+    def __init__(self, adb, run_dir, interval=5.0, temp_warn=44.0, max_bat_temp=45.0, max_cpu_temp=96.0,
+                 max_skin_temp=48.0, pause_charging=True, ignore=(), use_dmesg=True, log_stream=None,
+                 apks_dir="apks", install_apks="auto", auto_fetch=True, play_install=True):
         self.adb = adb
         self.run_dir = run_dir
         self.interval = interval
         self.temp_warn = temp_warn
+        self.max_bat_temp = max_bat_temp
+        self.max_cpu_temp = max_cpu_temp
+        self.max_skin_temp = max_skin_temp
+        self.pause_charging = pause_charging
         self.ignore = set(ignore or ())
         self.use_dmesg = use_dmesg
         self._out = log_stream or sys.stdout
@@ -457,6 +462,56 @@ class Ctx:
     def samples_between(self, t0, t1):
         with self._slock:
             return [s for s in self.samples if t0 <= s["t"] <= t1]
+
+    def latest_sample(self):
+        with self._slock:
+            for s in reversed(self.samples):
+                if not s.get("offline"):
+                    return s
+        return None
+
+    def check_thermal_cutoff(self):
+        """Return (should_abort, message) if live device temperatures cross hardware/battery safety limits."""
+        s = self.latest_sample()
+        if not s:
+            return False, ""
+        temps = s.get("temps") or {}
+        bat = temps.get("battery")
+        skin = temps.get("skin")
+        cpu = temps.get("cpu")
+        if bat is not None and bat >= self.max_bat_temp:
+            return True, "suhu baterai %.1f°C melewati batas aman %.1f°C" % (bat, self.max_bat_temp)
+        if skin is not None and skin >= self.max_skin_temp:
+            return True, "suhu bodi/skin %.1f°C melewati batas aman %.1f°C" % (skin, self.max_skin_temp)
+        if cpu is not None and cpu >= self.max_cpu_temp:
+            return True, "suhu CPU %.1f°C melewati batas aman %.1f°C" % (cpu, self.max_cpu_temp)
+        return False, ""
+
+    @contextmanager
+    def stress_power_guard(self):
+        """Temporarily pause USB charging during heavy stress (if battery >= 35%) to prevent charging+SoC heat buildup."""
+        unplugged = False
+        if self.pause_charging:
+            s = self.latest_sample()
+            lvl = (s.get("bat") or {}).get("level") if s else None
+            if lvl is None:
+                m = re.search(r"level:\s*(\d+)", self.sh("dumpsys battery 2>/dev/null"))
+                lvl = int(m.group(1)) if m else None
+            if lvl is not None and lvl >= 35:
+                try:
+                    self.sh("dumpsys battery unplug", timeout=15)
+                    unplugged = True
+                    self.log("  [power] baterai %d%% -> pause USB charging sementara agar tidak panas ganda" % lvl)
+                except AdbError:
+                    pass
+        try:
+            yield
+        finally:
+            if unplugged:
+                try:
+                    self.sh("dumpsys battery reset", timeout=15)
+                except AdbError:
+                    pass
 
     # --------------------------------------------------------------- analysis
     @staticmethod

@@ -421,15 +421,21 @@ def main(argv=None):
     r.add_argument("--flows", help="flow benchmark untuk tes bench (koma)")
     r.add_argument("--hours", type=float, help="durasi suite soak (jam)")
     r.add_argument("--interval", type=float, default=5.0, help="interval sampling telemetri (detik)")
-    r.add_argument("--temp-warn", type=float, default=47.0, help="ambang WARN suhu baterai/skin (°C)")
+    r.add_argument("--temp-warn", type=float, default=44.0, help="ambang WARN suhu baterai/skin (°C)")
+    r.add_argument("--max-bat-temp", type=float, default=45.0, help="rem darurat (safety cutoff) suhu baterai (°C)")
+    r.add_argument("--max-cpu-temp", type=float, default=96.0, help="rem darurat (safety cutoff) suhu CPU (°C)")
+    r.add_argument("--no-pause-charging", action="store_true",
+                   help="jangan pause USB charging sementara saat stress/benchmark")
     r.add_argument("--ignore", help="kategori event yang tidak menaikkan status: avc,vintf,pid,thermal,dropbox,...")
     r.add_argument("--no-dmesg", action="store_true", help="jangan stream dmesg walau root tersedia")
     r.add_argument("--install-apks", choices=["auto", "all", "off"], default="auto",
-                   help="auto (default): auto-install APK yang dibutuhkan dari ./apks; all: install semua di awal; off: matikan")
-    r.add_argument("--auto-fetch", action="store_true",
-                   help="otomatis download APK resmi (VLC/mpv/AnTuTu) ke ./apks bila belum ada")
-    r.add_argument("--play-install", action="store_true",
-                   help="otomatis install app benchmark via Google Play Store di HP bila ada & backup ke ./apks")
+                   help="auto (default): siapkan & install APK benchmark/player di awal run; all: semua di ./apks; off: matikan")
+    r.add_argument("--auto-fetch", action="store_true", default=True, help=argparse.SUPPRESS)
+    r.add_argument("--no-auto-fetch", action="store_true",
+                   help="jangan download otomatis APK resmi (VLC/mpv/AnTuTu) bila belum ada di ./apks")
+    r.add_argument("--play-install", action="store_true", default=True, help=argparse.SUPPRESS)
+    r.add_argument("--no-play-install", action="store_true",
+                   help="jangan coba install otomatis via Google Play Store di HP")
 
     st = sub.add_parser("status", help="status run terakhir / yang sedang berjalan")
     st.add_argument("run_dir", nargs="?")

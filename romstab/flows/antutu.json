@@ -1,15 +1,21 @@
 {
   "name": "antutu",
   "package": "com.antutu.ABenchMark",
-  "description": "AnTuTu full benchmark (CPU/GPU/MEM/UX, kira-kira 8-10 menit). Tes 3D butuh plugin AnTuTu 3D terpisah. TEMPLATE.",
+  "alive_packages": [
+    "com.antutu.ABenchMark",
+    "com.antutu.benchmark.full",
+    "com.antutu.benchmark.full.lite"
+  ],
+  "description": "AnTuTu full benchmark (CPU/GPU/MEM/UX, ~8-12 min). Auto-pairs with AnTuTu 3D / 3D Lite plugin. TEMPLATE.",
   "steps": [
     {"action": "launch"},
     {"action": "sleep", "sec": 6},
-    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it)$", "timeout": 6, "optional": true},
-    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it)$", "timeout": 4, "optional": true},
-    {"action": "tap", "any": "(?i)^(test|test now|start test|run|start)$", "timeout": 30},
+    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "timeout": 6, "optional": true},
+    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "timeout": 4, "optional": true},
+    {"action": "tap", "any": "(?i)^(test|test now|install&test|start test|run|start)$", "timeout": 30},
+    {"action": "tap", "any": "(?i)^(ok|allow|confirm|continue|install)$", "timeout": 6, "optional": true},
     {"action": "sleep", "sec": 90},
-    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again", "timeout": 1800, "poll": 30},
+    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again", "timeout": 2100, "poll": 25},
     {"action": "sleep", "sec": 5},
     {"action": "screenshot", "name": "antutu_result"},
     {"action": "extract", "fields": {

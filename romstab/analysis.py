@@ -189,6 +189,9 @@ def _extract_kpis(run_dir):
             for cl, fd in (m.get("freq") or {}).items():
                 if fd.get("sustained_pct") is not None:
                     k["cpu_sustained_pct:" + cl.split("@")[0]] = fd["sustained_pct"]
+        elif t == "thermal_loop":
+            if m.get("stability_pct") is not None:
+                k["thermal_loop_stability_pct"] = m["stability_pct"]
         elif t == "bench":
             for fn, fd in (m.get("flows") or {}).items():
                 for ek, ev in (fd.get("extracted") or {}).items():

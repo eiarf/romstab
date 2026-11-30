@@ -348,7 +348,7 @@ def parse_sample(out, t):
             if m:
                 val, typ, _name, st = float(m.group(1)), int(m.group(2)), m.group(3), int(m.group(4))
                 cls = HAL_TYPES.get(typ)
-                th_status = max(th_status, st)
+                s["sensor_th_max"] = max(s.get("sensor_th_max", 0), st)
                 if cls and -40 < val < 200:
                     temps[cls] = max(temps.get(cls, -99), val)
         elif tag == "@TZ":

@@ -203,21 +203,25 @@ def run(args):
     ignore = [x.strip() for x in (args.ignore or "").split(",") if x.strip()]
     apks_dir = getattr(args, "apks_dir", "apks")
     install_apks = getattr(args, "install_apks", "auto")
-    ctx = Ctx(adb, run_dir, interval=args.interval, temp_warn=args.temp_warn, ignore=ignore,
-              use_dmesg=not args.no_dmesg, log_stream=sys.stderr if getattr(args, "json", False) else sys.stdout,
+    auto_fetch = not getattr(args, "no_auto_fetch", False)
+    play_inst = not getattr(args, "no_play_install", False)
+    ctx = Ctx(adb, run_dir, interval=args.interval, temp_warn=args.temp_warn,
+              max_bat_temp=getattr(args, "max_bat_temp", 45.0),
+              max_cpu_temp=getattr(args, "max_cpu_temp", 96.0),
+              pause_charging=not getattr(args, "no_pause_charging", False),
+              ignore=ignore, use_dmesg=not args.no_dmesg,
+              log_stream=sys.stderr if getattr(args, "json", False) else sys.stdout,
               apks_dir=apks_dir, install_apks=install_apks,
-              auto_fetch=getattr(args, "auto_fetch", False), play_install=getattr(args, "play_install", False))
+              auto_fetch=auto_fetch, play_install=play_inst)
     ctx.log("romstab %s | device %s (%s) | run dir: %s" % (__version__, props.get("ro.product.model", "?"),
                                                            adb.serial, run_dir))
     ctx.log("root: %s | koneksi: %s" % (adb.root_kind or "tidak ada", "Wi-Fi" if adb.is_tcp() else "USB"))
     ctx.collect_topology()
     ctx.screen_size()
     ctx.refresh_installed()
-    if install_apks == "all":
-        from .apks import CATALOG, ensure_package, find_cached
-        for key in CATALOG:
-            if find_cached(apks_dir, key):
-                ensure_package(ctx, key, apks_dir=apks_dir, auto_install=True, auto_fetch=False, allow_play=False)
+    from .apks import provision_for_plan
+    preview_items = plan if plan is not None else SUITES.get(args.suite, {}).get("loop", [])
+    provision_for_plan(ctx, preview_items)
     meta = {"version": __version__, "serial": adb.serial, "suite": args.suite, "tests": args.tests,
             "sets": args.set, "hours": args.hours, "start": time.time(), "root": adb.root_kind,
             "transport": "tcp" if adb.is_tcp() else "usb", "topology": ctx.topology, "screen": ctx.screen,

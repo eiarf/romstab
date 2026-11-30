@@ -11,34 +11,55 @@ from ..adb import AdbError
 # ======================================================================== cpu
 def cpu(ctx, res, p):
     dur = int(float(p["minutes"]) * 60)
+    step_s = min(30, max(3, dur))
+    rest_s = int(p.get("rest_s", 4)) if dur >= 45 else 0
     n = sum(len(c["cpus"]) for c in ctx.topology.values()) or int(ctx.sh("nproc").strip() or 8)
     tool = ctx.sh("for t in sha256sum md5sum; do command -v $t >/dev/null 2>&1 && echo $t && break; done").strip()
     worker = ("%s /dev/zero >/dev/null 2>&1 &" % tool) if tool else "while :; do :; done &"
-    script = ("pids=''; i=0; while [ $i -lt %d ]; do %s pids=\"$pids $!\"; i=$((i+1)); done; "
-              "sleep %d; kill $pids 2>/dev/null; wait 2>/dev/null; echo DONE" % (n, worker, dur))
     cleanup = ("pkill -f '%s /dev/zero'" % tool) if tool else "true"
-    ctx.log("  %d thread stress (%s) selama %ds" % (n, tool or "busy-loop", dur))
+    ctx.log("  %d thread stepped stress (%s) total %ds (burst %ds + jeda %ds)" % (n, tool or "busy-loop", dur, step_s, rest_s))
     t0 = time.time()
-    proc = subprocess.Popen(ctx.adb.base() + ["shell", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    try:
-        while proc.poll() is None:
-            if time.time() - t0 > dur + 120 or ctx.device_lost:
+    worked = 0.0
+    cutoff_msg = ""
+    with ctx.stress_power_guard():
+        while worked < dur and not ctx.device_lost:
+            burst = min(step_s, max(1, int(dur - worked)))
+            script = ("pids=''; i=0; while [ $i -lt %d ]; do %s pids=\"$pids $!\"; i=$((i+1)); done; "
+                      "sleep %d; kill $pids 2>/dev/null; wait 2>/dev/null; echo DONE" % (n, worker, burst))
+            tb = time.time()
+            proc = subprocess.Popen(ctx.adb.base() + ["shell", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                while proc.poll() is None:
+                    hot, reason = ctx.check_thermal_cutoff()
+                    if hot:
+                        cutoff_msg = reason
+                        break
+                    if time.time() - tb > burst + 30 or ctx.device_lost:
+                        break
+                    time.sleep(2.5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                try:
+                    ctx.sh(cleanup + " 2>/dev/null", timeout=15)
+                except AdbError:
+                    pass
+            worked += time.time() - tb
+            if cutoff_msg:
+                ctx.log("  [SAFETY CUTOFF] menghentikan stress lebih awal: %s" % cutoff_msg)
                 break
-            time.sleep(3)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        try:
-            ctx.sh(cleanup + " 2>/dev/null", timeout=20)
-        except AdbError:
-            pass
+            if rest_s and worked < dur:
+                time.sleep(rest_s)
     t1 = time.time()
-    if t1 - t0 < dur * 0.9:
-        res.fail("Stress berhenti lebih awal (%.0fs dari %ds) - device hilang/reboot?" % (t1 - t0, dur))
+    if cutoff_msg:
+        res.fail("Rem darurat suhu aktif (%s) — kemungkinan thermal HAL/config ROM belum membatasi panas" % cutoff_msg)
+    elif worked < dur * 0.8:
+        res.fail("Stress berhenti lebih awal (%.0fs dari %ds) - device hilang/reboot?" % (worked, dur))
     samples = ctx.samples_between(t0, t1)
     freq = ctx.freq_analysis(samples)
     th = ctx.thermal_summary(samples)
     res.metrics.update({"threads": n, "worker": tool or "busy-loop", "freq": freq, "thermal": th,
+                        "safety_cutoff": cutoff_msg or None,
                         "min_online_cpus": min((sum(1 for v in s.get("online", {}).values() if v)
                                                 for s in samples if not s.get("offline")), default=None)})
     for name, f in freq.items():
@@ -49,6 +70,133 @@ def cpu(ctx, res, p):
         res.info("Frekuensi CPU tidak terbaca (cpufreq tidak bisa diakses shell)")
     res.metrics["summary"] = "; ".join("%s %s%%" % (k.split("@")[0], v.get("sustained_pct")) for k, v in freq.items()) + \
         (" | max cpu %s°C, bat %s°C" % (th.get("max_cpu_c", "?"), th.get("max_battery_c", "?")))
+
+
+# =============================================================== thermal_loop
+def _burst_score(ctx, tool, mb=192, workers=4):
+    """Run a short fixed-work hash burst and return aggregate MB/s throughput."""
+    cmd = ("pids=''; i=0; while [ $i -lt %d ]; do dd if=/dev/zero bs=1048576 count=%d 2>/dev/null | %s >/dev/null 2>&1 & "
+           "pids=\"$pids $!\"; i=$((i+1)); done; wait $pids" % (workers, mb, tool))
+    rc, sec = _timed(ctx, cmd, timeout=90)
+    if rc == 0 and sec and sec > 0:
+        return round((workers * mb) / sec, 1)
+    return None
+
+
+def thermal_loop(ctx, res, p):
+    """3DMark/PCMark-style multi-loop realistic thermal test: UI render + HW video encode + video decode + short burst."""
+    from .t_media import _media_uri, _pick_player
+    from .t_system import _gfx, _gfx_reset
+
+    loops = int(p["loops"])
+    enc_s = int(p["encode_s"])
+    play_s = int(p["play_s"])
+    cool_s = float(p["cooldown_s"])
+    mb = int(p["burst_mb"])
+    tool = "sha256sum" if ctx.sh("command -v sha256sum").strip() else "md5sum"
+    d = "/sdcard/Movies/romstab"
+    ctx.sh("mkdir -p %s" % d)
+    player = _pick_player(ctx, "")
+    if player:
+        for perm in ("READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE", "POST_NOTIFICATIONS"):
+            ctx.sh("pm grant %s android.permission.%s 2>/dev/null" % (player, perm))
+
+    loop_rows = []
+    cutoff_msg = ""
+    t0 = time.time()
+    with ctx.stress_power_guard():
+        for idx in range(1, loops + 1):
+            hot, reason = ctx.check_thermal_cutoff()
+            if hot:
+                cutoff_msg = reason
+                break
+            lt0 = time.time()
+            clip = "%s/tloop_%d.mp4" % (d, idx % 2)
+            # Phase A: UI scroll/shade rendering + simultaneous hardware video encode
+            ctx.sh("am start -a android.settings.SETTINGS >/dev/null 2>&1")
+            time.sleep(1.0)
+            _gfx_reset(ctx, "com.android.settings")
+            rec_cmd = "screenrecord --bit-rate 16000000 --time-limit %d --size 1280x720 %s" % (enc_s, clip)
+            proc = subprocess.Popen(ctx.adb.base() + ["shell", rec_cmd],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            te = time.time()
+            while proc.poll() is None and time.time() - te < enc_s + 15:
+                hot, reason = ctx.check_thermal_cutoff()
+                if hot:
+                    cutoff_msg = reason
+                    proc.kill()
+                    break
+                try:
+                    ctx.swipe_dir("up", 200)
+                    ctx.swipe_dir("down", 200)
+                except AdbError:
+                    pass
+                time.sleep(0.25)
+            if proc.poll() is None:
+                proc.kill()
+            gfx = _gfx(ctx, "com.android.settings")
+            if cutoff_msg:
+                break
+
+            # Phase B: Video decode playback (if player available) + short fixed compute burst
+            if player and play_s > 0:
+                uri = _media_uri(ctx, clip)
+                ctx.sh("am start -a android.intent.action.VIEW --grant-read-uri-permission -d '%s' -t video/mp4 -p %s "
+                       ">/dev/null 2>&1" % (uri, player))
+                time.sleep(min(2.0, play_s * 0.3))
+            tput = _burst_score(ctx, tool, mb=mb, workers=4)
+            if player and play_s > 3:
+                time.sleep(max(0.5, play_s - 4.0))
+                ctx.sh("am force-stop %s 2>/dev/null" % player)
+            ctx.home()
+
+            snap = ctx.latest_sample() or {}
+            temps = snap.get("temps") or {}
+            row = {
+                "loop": idx,
+                "sec": round(time.time() - lt0, 1),
+                "throughput_mb_s": tput,
+                "jank_pct": gfx.get("jank_pct"),
+                "p90_ms": gfx.get("p90_ms"),
+                "cpu_c": temps.get("cpu"),
+                "bat_c": temps.get("battery"),
+            }
+            loop_rows.append(row)
+            ctx.log("  loop %d/%d: %s MB/s | jank %s%% | cpu %s°C bat %s°C" % (
+                idx, loops, tput or "?", row["jank_pct"] if row["jank_pct"] is not None else "?",
+                row["cpu_c"] or "?", row["bat_c"] or "?"))
+            hot, reason = ctx.check_thermal_cutoff()
+            if hot:
+                cutoff_msg = reason
+                break
+            if idx < loops and cool_s > 0:
+                time.sleep(cool_s)
+
+    try:
+        ctx.sh("rm -f %s/tloop_*.mp4" % d, timeout=20)
+    except AdbError:
+        pass
+    t1 = time.time()
+    tputs = [r["throughput_mb_s"] for r in loop_rows if r.get("throughput_mb_s")]
+    best = max(tputs) if tputs else None
+    tail = (sum(tputs[-2:]) / len(tputs[-2:])) if len(tputs) >= 2 else (tputs[-1] if tputs else None)
+    stab_pct = round(100.0 * tail / best, 1) if (best and tail) else None
+    th = ctx.thermal_summary(ctx.samples_between(t0, t1))
+    res.metrics.update({
+        "loops_requested": loops, "loops_completed": len(loop_rows), "player": player or None,
+        "best_mb_s": best, "last_mb_s": round(tail, 1) if tail else None, "stability_pct": stab_pct,
+        "safety_cutoff": cutoff_msg or None, "thermal": th, "loops": loop_rows,
+    })
+    if cutoff_msg:
+        ctx.log("  [SAFETY CUTOFF] dihentikan demi keamanan HP: %s" % cutoff_msg)
+        res.fail("Rem darurat suhu aktif (%s) pada loop %d/%d — cek thermal HAL/config ROM"
+                 % (cutoff_msg, len(loop_rows), loops))
+    elif stab_pct is not None and stab_pct < float(p["stability_warn_pct"]):
+        res.warn("Loop stability rendah: %.1f%% (< %s%%) — performa turun tajam saat hangat"
+                 % (stab_pct, p["stability_warn_pct"]))
+    res.metrics["summary"] = "%d/%d loop | stability %s%% | max cpu %s°C, bat %s°C" % (
+        len(loop_rows), loops, stab_pct if stab_pct is not None else "n/a",
+        th.get("max_cpu_c", "?"), th.get("max_battery_c", "?"))
 
 
 # ========================================================================= io
@@ -242,8 +390,12 @@ def monkey(ctx, res, p):
 
 
 TESTS = {
-    "cpu": {"func": cpu, "ui": False, "defaults": {"minutes": 10, "sustain_warn_pct": 35},
-            "desc": "Stress semua core CPU: throttling, suhu, stabilitas kernel/thermal"},
+    "cpu": {"func": cpu, "ui": False, "defaults": {"minutes": 4, "rest_s": 4, "sustain_warn_pct": 35},
+            "desc": "Stepped burst CPU semua core + rem darurat suhu + pause USB charging"},
+    "thermal_loop": {"func": thermal_loop,
+                     "defaults": {"loops": 8, "encode_s": 20, "play_s": 12, "burst_mb": 160, "cooldown_s": 5,
+                                  "stability_warn_pct": 60},
+                     "desc": "Multi-loop realistis ala 3DMark/PCMark (render UI + encode/decode video + burst) + rem darurat suhu"},
     "io": {"func": io, "ui": False, "defaults": {"size_mb": 512, "cycles": 2},
            "desc": "Storage: tulis/baca sequential, small files, cek integritas data (hash)"},
     "memory": {"func": memory, "defaults": {"apps": 15, "dwell_s": 4, "retention_warn": 0.25},

@@ -174,7 +174,7 @@ class Scanner:
         mi = R_INIT_SVC.search(msg)
         if mi and (tag in ("init", "") or source == "dmesg"):
             name, sig, status = mi.group(1), mi.group(3), mi.group(4)
-            if status == "0":
+            if status == "0" or name.startswith("exec "):
                 return out
             if sig in ("9", "15"):
                 sev = INFO
@@ -188,6 +188,8 @@ class Scanner:
         mv = R_AVC.search(msg)
         if mv:
             perms, s, t, cls, perm = mv.groups()
+            if s == "shell":
+                return ev(INFO, "avc_shell", "%s -> %s:%s { %s }" % (s, t, cls, perms), s, permissive=perm)
             return ev(WARN, "avc", "%s -> %s:%s { %s }" % (s, t, cls, perms), s, permissive=perm)
         # --------------------------------------------------------------- kernel
         if R_KPANIC.search(msg):
@@ -210,6 +212,8 @@ class Scanner:
             return ev(WARN, "kernel_warn", norm(msg))
         # ------------------------------------------------------- linker / HALs
         if R_LINK.search(msg):
+            if lvl == "D" or (tag == "nativeloader" and "/data/app/" in msg):
+                return out
             return ev(ERR, "linker", norm(msg), tag or None)
         if R_HALDIED.search(msg) and tag != "ActivityManager":
             return ev(ERR, "hal_died", norm(msg), tag or None)

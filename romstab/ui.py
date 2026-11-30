@@ -171,24 +171,32 @@ def load_flow(name_or_path):
     raise FileNotFoundError(name_or_path)
 
 
-def _wait_for(ctx, st, pkg, res, require_alive=False):
+def _wait_for(ctx, st, pkg, res, require_alive=False, alive_pkgs=None):
     adb = ctx.adb
     k, pat = selector(st)
     timeout = float(st.get("timeout", 30))
     pollv = float(st.get("poll", 3))
     gone = bool(st.get("gone"))
     home_pkg = ctx.home_package() if require_alive else None
+    watch_pkgs = list(alive_pkgs or ([pkg] if pkg else []))
     home_hits = 0
     t0 = time.time()
     while True:
+        if require_alive:
+            hot, reason = ctx.check_thermal_cutoff()
+            if hot:
+                res["thermal_cutoff"] = reason
+                for wp in watch_pkgs:
+                    adb.shell("am force-stop %s 2>/dev/null" % wp, timeout=15)
+                return False, "rem darurat suhu aktif (%s)" % reason
         nodes = dump(adb, retries=1)
         hit = find(nodes, k, pat, int(st.get("nth", 0))) if nodes is not None else None
         if nodes is not None and (bool(hit) != gone):
             return True, "ditemukan setelah %.0fs" % (time.time() - t0)
-        if require_alive and pkg:
-            if not adb.shell("pidof %s" % pkg, timeout=15).strip():
+        if require_alive and watch_pkgs:
+            if not any(adb.shell("pidof %s" % wp, timeout=15).strip() for wp in watch_pkgs):
                 res["crashed"] = True
-                return False, "proses %s mati (crash?)" % pkg
+                return False, "proses %s mati (crash?)" % "/".join(watch_pkgs)
             if home_pkg:
                 top = top_activity(adb)
                 if top and top.split("/")[0] == home_pkg:
@@ -253,7 +261,7 @@ def _step(ctx, pkg, st, shots_dir, res):
     if act == "wait":
         return _wait_for(ctx, st, pkg, res)
     if act == "monitor_until":
-        return _wait_for(ctx, st, pkg, res, require_alive=True)
+        return _wait_for(ctx, st, pkg, res, require_alive=True, alive_pkgs=res.get("_alive_pkgs"))
     if act == "screenshot":
         path = os.path.join(shots_dir, "%s.png" % st.get("name", "shot_%d" % int(time.time())))
         if screenshot(adb, path):
@@ -277,7 +285,7 @@ def _step(ctx, pkg, st, shots_dir, res):
 def run_flow(ctx, flow, shots_dir):
     pkg = flow.get("package")
     res = {"name": flow.get("name"), "package": pkg, "ok": True, "steps": [], "extracted": {},
-           "screenshots": [], "crashed": False}
+           "screenshots": [], "crashed": False, "_alive_pkgs": flow.get("alive_packages")}
     os.makedirs(shots_dir, exist_ok=True)
     for i, st in enumerate(flow.get("steps", [])):
         act = st.get("action")

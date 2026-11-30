@@ -28,7 +28,7 @@ The agent will automatically run `doctor --json` → launch `run` in the backgro
 
 ---
 
-## 15 Built-in Test Modules
+## 16 Built-in Test Modules
 
 | Module | What It Tests |
 |---|---|
@@ -42,8 +42,9 @@ The agent will automatically run `doctor --json` → launch `run` in the backgro
 | `video` | High-bitrate hardware video encode (`screenrecord`) + Android MediaStore scan + local/sample/YouTube video playback + Codec2/OMX error tracking |
 | `memory` | Sequential multi-app launch pressure → background process retention %, `lmkd` / `am_kill` counts, and home launcher survival |
 | `io` | Sequential write/read throughput, 2,000 small-file ops, and **end-to-end `sha256sum`/`md5sum` data integrity verification** (with `drop_caches` when root is available) |
-| `cpu` | All-core CPU load → per-cluster sustained frequency %, peak temperatures, and thermal throttling status |
-| `bench` | Automated 3rd-party benchmark execution via JSON UI flows (auto-installed from `./apks/` if cached): **3DMark Wild Life Stress Test**, **3DMark Wild Life**, **PCMark Work 3.0**, **Geekbench 6**, **AndroBench**, **CPU Throttling Test**, **AnTuTu**, or custom flows |
+| `thermal_loop` | **3DMark/PCMark-style multi-loop realistic thermal test**: repeated short ~1-min loops of simultaneous UI rendering + HW video encode + HW video decode + short compute bursts → measures **Loop Stability %** with active thermal safety cutoff & USB charging pause |
+| `cpu` | Short stepped all-core bursts (with inter-burst cooldown, USB charging pause, and active thermal safety cutoff) → per-cluster sustained frequency % |
+| `bench` | Automated 3rd-party benchmark execution via JSON UI flows (auto-provisioned at run setup): **3DMark Wild Life Stress Test**, **3DMark Wild Life**, **PCMark Work 3.0**, **Geekbench 6**, **AndroBench**, **CPU Throttling Test**, **AnTuTu**, or custom flows |
 | `monkey` | Seeded `monkey` input stress restricted to safe system utility apps (never touches personal messaging/banking apps) |
 | `sleep` | Screen-off forced deep Doze over USB (`deviceidle force-idle deep`) or `sleep.unplugged=true` (physical USB unplug for true kernel suspend, `%/h` battery drain, `suspend_stats`, and top wakeup sources) |
 | `reboot` | Automated reboot loops → bootloop detection, boot duration, new kernel `boot_id` verification, `sys.boot.reason`, and post-boot service health |
@@ -60,7 +61,7 @@ Throughout every run (and across reboots), `romstab` streams `logcat -b all` and
 | `quick` | ~35–45 min | Fast full-subsystem sweep + 1 reboot |
 | `standard` | ~2.5–3.5 hr | Full release validation (includes `3dmark_wildlife_stress` if 3DMark is installed) |
 | `soak` | `--hours` (default `8`) | Multi-hour endurance loop across UI, radios, camera, video, RAM, CPU, monkey, I/O, and sleep, ending with 3 reboots |
-| `thermal` | ~45 min | 20-minute CPU stress + 3DMark Wild Life Stress + post-heat UI jank check |
+| `thermal` | ~35–50 min | 10-loop realistic `thermal_loop` + short stepped `cpu` + 3DMark/CPU Throttling/AnTuTu + post-heat UI jank check (with active thermal cutoff & USB charging pause) |
 | `bench` | Varies | Runs all installed / cached 3rd-party benchmark flows (`3dmark_wildlife`, `3dmark_wildlife_stress`, `pcmark_work`, `geekbench6_cpu`, `androbench`, `cpu_throttling_test`, `antutu`) |
 
 ---

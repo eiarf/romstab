@@ -48,7 +48,11 @@ def _battery(ctx):
 
 
 def _display_on(ctx):
-    return "state=ON" in ctx.sh("dumpsys power | grep -m1 'Display Power: state='", timeout=20)
+    out = ctx.sh("{ dumpsys power; dumpsys display; } 2>/dev/null | "
+                 "grep -E 'mWakefulness=|Display Power: state=|mScreenState=|Display State='", timeout=20)
+    if re.search(r"(?:Display Power: state=|mScreenState=|Display State=)ON\b", out, re.I):
+        return True
+    return "mWakefulness=Awake" in out
 
 
 def sleep(ctx, res, p):

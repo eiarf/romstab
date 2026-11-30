@@ -28,7 +28,8 @@ Select the lightest command that satisfies the user's goal:
 - **Full release gate (~2.5–3.5 hr)**: `python -m romstab run --suite standard`
 - **Overnight endurance soak**: `python -m romstab run --suite soak --hours 8`
 - **Targeted subsystem**: `python -m romstab run --tests <t1,t2> --set <test.param=val>`
-  - Available tests (`15`): `sanity`, `launch`, `ui_render`, `screen`, `rotation`, `toggles`, `camera`, `video`, `memory`, `io`, `cpu`, `bench`, `monkey`, `sleep`, `reboot`.
+  - Available tests (`16`): `sanity`, `launch`, `ui_render`, `screen`, `rotation`, `toggles`, `camera`, `video`, `memory`, `io`, `thermal_loop`, `cpu`, `bench`, `monkey`, `sleep`, `reboot`.
+  - Note: `romstab run` automatically provisions needed APKs upfront (from `./apks/`, official HTTPS download, or signed-in Google Play Store) and protects the phone with USB charging pause + active thermal safety cutoff (`--max-bat-temp 45`, `--max-cpu-temp 96`).
 - **True unplugged deep-sleep test**: Only use `--tests sleep --set sleep.unplugged=true --set sleep.minutes=60` if the user explicitly confirms they are ready to unplug USB now and replug later.
 
 Launch `run` as a background command with a completion notification / timer, and check progress when needed via:

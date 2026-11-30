@@ -71,10 +71,9 @@ Built-in flow templates live in `romstab/flows/`:
 - `cpu_throttling_test` (`skynet.cputhrottlingtest`)
 - `antutu` (`com.antutu.ABenchMark` + `com.antutu.benchmark.full`)
 
-### Automatic APK Provisioning
-By default (`--install-apks auto`), whenever `bench` or `video` needs an app that is not yet installed on the phone, `romstab` automatically installs it from `./apks/` (supporting `.apk`, split-APK folders, `.apks`, `.xapk`, and `.apkm` + OBB push).
-- Pass `--auto-fetch` on `run` (or run `python -m romstab apks fetch`) to auto-download official first-party APKs (`vlc`, `mpv`, `gpstest`, `antutu`, `antutu_3d`) with SHA-256 / header verification.
-- Pass `--play-install` on `run` (or run `python -m romstab apks play-install`) on a signed-in GApps ROM to install Play-Store-only benchmarks (`3dmark`, `pcmark`, `geekbench6`, `androbench`, `cpu_throttling`) via Google Play Store and automatically cache their split APKs into `./apks/` for future Vanilla / wiped ROMs.
+### Automatic Upfront APK Provisioning & Thermal Protection
+- **Upfront APK setup (enabled by default)**: At the start of `romstab run`, `provision_for_plan` automatically installs any required benchmark/player APKs from `./apks/`, auto-downloads missing official-direct apps (`vlc`, `mpv`, `antutu` + `antutu_3d_lite` on <=4.5 GB RAM or `antutu_3d`), and uses Google Play Store (`com.android.vending`) when signed in. Pass `--no-auto-fetch` or `--no-play-install` only when offline/air-gapped.
+- **Hardware & Battery Thermal Protection (enabled by default)**: Heavy tests (`thermal_loop`, `cpu`, `bench`) automatically pause USB charging (`dumpsys battery unplug` when battery >= 35%) to avoid combined PMIC + SoC heat, run in realistic loops (`thermal_loop`: UI render + HW video encode/decode + burst), and enforce an **active thermal safety cutoff** (`--max-bat-temp 45`, `--max-cpu-temp 96`) that aborts workloads immediately if the custom ROM's thermal HAL fails to throttle.
 
 Because benchmark apps change button labels across updates, **if `bench` reports `flow gagal di step N`**:
 

@@ -105,7 +105,7 @@ class MockAdb(Adb):
             "@GPUCLK 587000000\n@MEM MemTotal:  7800000 kB\n@MEM MemAvailable:  3200000 kB\n@LOAD 2.0 1.5 1.0\n"
             "@BAT   level: 82\n@BAT   temperature: 320\n@BAT   USB powered: true\n@CUR -300000\n"
             "@THS Thermal Status: 0\n"
-            "@TH \tTemperature{mValue=%.1f, mType=0, mName=cpu-0-0, mStatus=0}\n"
+            "@TH \tTemperature{mValue=%.1f, mType=0, mName=cpu-0-0, mStatus=5}\n"
             "@TH \tTemperature{mValue=34.0, mType=3, mName=skin, mStatus=0}\n"
             "@TH \tTemperature{mValue=32.0, mType=2, mName=battery, mStatus=0}\n"
             "@RSS system_server 410000\n@RSS surfaceflinger 120000\n@RSS com.android.systemui 240000\n"
@@ -286,20 +286,25 @@ def run_selftest():
         "11-30 01:00:01.000  1000  1100 W Watchdog: *** WATCHDOG KILLING SYSTEM PROCESS: Blocked in handler",
         "11-30 01:00:01.100  1000  1000 I ActivityManager: ANR in com.android.systemui",
         "11-30 01:00:01.300  1000  1000 I ActivityManager: Process com.foo (pid 123) has died: cch+5",
+        '11-30 01:00:01.400  9999  9999 W sh      : type=1400 audit(0.0:9): avc:  denied  { read } for scontext=u:r:shell:s0 tcontext=u:object_r:sysfs_devfreq:s0 tclass=file permissive=1',
+        '11-30 01:00:01.500 31566 31566 D nativeloader: Load /data/app/foo/lib/arm64/libmain.so using class loader ns clns-9: dlopen failed: library not found',
     ]
     for line in FAULTY_LOGS + extra:
         events.extend(sc.scan(line, "dmesg" if line.startswith("[") else "logcat"))
     cats = {e["cat"] for e in events}
-    need = {"avc", "java_crash", "lmk_kill", "media_error", "native_crash", "init_service", "linker",
+    need = {"avc", "avc_shell", "java_crash", "lmk_kill", "media_error", "native_crash", "init_service", "linker",
             "kernel_panic", "storage", "watchdog", "anr"}
     assert need.issubset(cats), "scanner missing: %s" % (need - cats)
     assert not any("com.foo" in e.get("key", "") for e in events), "false positive on cached app death"
+    assert not any("libmain.so" in e.get("key", "") for e in events), "false positive on debug nativeloader"
+    assert all(e["sev"] == "info" for e in events if e["cat"] == "avc_shell"), "shell avc must be info"
     assert any("F2FS-fs" in e.get("key", "") for e in events), "alphanumeric token F2FS-fs mangled"
     checks.append("scanner_rules")
 
-    # 2. Telemetry parser
+    # 2. Telemetry parser (verify per-sensor mStatus=5 does NOT inflate global th_status=0)
     smp = parse_sample(MockAdb().sample(), 100.0)
     assert smp["temps"]["cpu"] == 52.0 and smp["temps"]["battery"] == 32.0 and len(smp["cpu"]) == 8
+    assert smp["th_status"] == 0 and smp.get("sensor_th_max") == 5
     checks.append("sample_parser")
 
     # 3. End-to-end faulty run + healthy all-15-modules run + triage + compare + logs
@@ -338,20 +343,21 @@ def run_selftest():
             MockAdb.healthy = False
             os.environ["ROMSTAB_MOCK_MODE"] = "faulty"
             out_bad = os.path.join(tmp, "bad")
-            rc_bad = main(["--out", out_bad, "run", "--tests", "sanity,screen", "--set", "screen.cycles=2", "--interval", "1"])
+            rc_bad = main(["--out", out_bad, "run", "--no-auto-fetch", "--no-play-install",
+                           "--tests", "sanity,screen", "--set", "screen.cycles=2", "--interval", "1"])
             assert rc_bad == 2, "expected exit 2 (FAIL) on faulty ROM, got %s" % rc_bad
             dir_bad = open(os.path.join(out_bad, "latest.txt"), encoding="utf-8").read().strip()
             tri_bad = triage(dir_bad)
             assert tri_bad["verdict"] == "FAIL" and not tri_bad["release_ready"] and tri_bad["blockers_p0"]
             checks.append("faulty_run_and_triage")
 
-            # Run B: healthy ROM across all 15 test modules
+            # Run B: healthy ROM across all 16 test modules
             MockAdb.healthy = True
             os.environ["ROMSTAB_MOCK_MODE"] = "healthy"
             out_ok = os.path.join(tmp, "ok")
             rc_ok = main([
-                "--out", out_ok, "run",
-                "--tests", "sanity,launch,ui_render,screen,rotation,toggles,camera,video,memory,io,cpu,monkey,sleep,reboot,bench",
+                "--out", out_ok, "run", "--no-auto-fetch", "--no-play-install",
+                "--tests", "sanity,launch,ui_render,screen,rotation,toggles,camera,video,memory,io,thermal_loop,cpu,monkey,sleep,reboot,bench",
                 "--flows", fast_flow,
                 "--set", "launch.rounds=1", "--set", "launch.max_apps=1",
                 "--set", "ui_render.rounds=1",
@@ -362,6 +368,8 @@ def run_selftest():
                 "--set", "video.record_count=1", "--set", "video.record_s=1", "--set", "video.play_s=1",
                 "--set", "memory.apps=4", "--set", "memory.dwell_s=0.2",
                 "--set", "io.size_mb=64", "--set", "io.cycles=1",
+                "--set", "thermal_loop.loops=2", "--set", "thermal_loop.encode_s=1", "--set", "thermal_loop.play_s=1",
+                "--set", "thermal_loop.burst_mb=32", "--set", "thermal_loop.cooldown_s=0.2",
                 "--set", "cpu.minutes=0.05",
                 "--set", "monkey.events=100",
                 "--set", "sleep.minutes=0.02",
@@ -371,9 +379,9 @@ def run_selftest():
         assert rc_ok == 0, "expected exit 0 (PASS) on healthy ROM, got %s" % rc_ok
         dir_ok = open(os.path.join(out_ok, "latest.txt"), encoding="utf-8").read().strip()
         tri_ok = triage(dir_ok)
-        assert tri_ok["verdict"] == "PASS" and tri_ok["release_ready"] and tri_ok["counts"]["tests_pass"] == 15
+        assert tri_ok["verdict"] == "PASS" and tri_ok["release_ready"] and tri_ok["counts"]["tests_pass"] == 16
         assert os.path.isfile(tri_ok["artifacts"]["report_html"])
-        checks.append("healthy_all_15_tests")
+        checks.append("healthy_all_16_tests")
 
         cmp_res = compare(dir_bad, dir_ok)
         assert cmp_res["improvements"] and not cmp_res["regressions"]

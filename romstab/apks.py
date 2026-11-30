@@ -515,46 +515,126 @@ def play_install(adb, apks_dir, keys, timeout_per_app=600, backup_after=True, lo
     return {"ok": all(v.get("ok") for v in results.values()), "results": results}
 
 
-def ensure_package(ctx, pkg, apks_dir="apks", auto_install=True, auto_fetch=False, allow_play=False):
-    """Ensure `pkg` is installed on `ctx.adb` before a test runs. Updates `ctx.installed` on success."""
+def _companions_for(adb, key, spec, apks_dir):
+    comps = list(spec.get("companion", ()))
+    if key == "antutu":
+        m = re.search(r"MemTotal:\s*(\d+)", adb.shell("grep -m1 MemTotal /proc/meminfo 2>/dev/null", timeout=10))
+        mem_kb = int(m.group(1)) if m else 8000000
+        if mem_kb <= 4600000:
+            # <= ~4.5 GB RAM (e.g. 3 GB Galaxy S6 zeroflte): prefer 3D Lite so 3D scenes don't OOM
+            return ["antutu_3d_lite"] if (find_cached(apks_dir, "antutu_3d_lite") or not find_cached(apks_dir, "antutu_3d")) else ["antutu_3d"]
+    return comps
+
+
+def ensure_package(ctx, pkg, apks_dir="apks", auto_install=True, auto_fetch=True, allow_play=True):
+    """Ensure `pkg` (and any companion plugin) is installed on `ctx.adb`. Updates `ctx.installed`."""
+    key = PKG_TO_KEY.get(pkg, pkg)
+    spec = CATALOG.get(key, {})
+    comps = _companions_for(ctx.adb, key, spec, apks_dir)
+
     found = is_pkg_installed(ctx.adb, pkg, ctx.installed if ctx.installed else None)
     if found:
+        if auto_install:
+            for comp in comps:
+                if not is_pkg_installed(ctx.adb, comp, ctx.installed):
+                    if find_cached(apks_dir, comp):
+                        install_cached(ctx.adb, apks_dir, comp, log=ctx.log)
+                        ctx.refresh_installed()
+                    elif auto_fetch and CATALOG.get(comp, {}).get("source") == "official_direct":
+                        fetch(apks_dir, keys=[comp], abi=device_abi(ctx.adb), log=ctx.log)
+                        if find_cached(apks_dir, comp):
+                            install_cached(ctx.adb, apks_dir, comp, log=ctx.log)
+                            ctx.refresh_installed()
         return found
     if not auto_install:
         return None
-    key = PKG_TO_KEY.get(pkg, pkg)
-    spec = CATALOG.get(key, {})
 
     # 1. Local cache (`./apks/`)
     if find_cached(apks_dir, key):
         r = install_cached(ctx.adb, apks_dir, key, log=ctx.log)
         if r.get("ok"):
-            for comp in spec.get("companion", ()):
-                if find_cached(apks_dir, comp) and not is_pkg_installed(ctx.adb, comp):
-                    install_cached(ctx.adb, apks_dir, comp, log=ctx.log)
+            for comp in comps:
+                if not is_pkg_installed(ctx.adb, comp):
+                    if find_cached(apks_dir, comp):
+                        install_cached(ctx.adb, apks_dir, comp, log=ctx.log)
+                    elif auto_fetch and CATALOG.get(comp, {}).get("source") == "official_direct":
+                        fetch(apks_dir, keys=[comp], abi=device_abi(ctx.adb), log=ctx.log)
+                        if find_cached(apks_dir, comp):
+                            install_cached(ctx.adb, apks_dir, comp, log=ctx.log)
             ctx.refresh_installed()
             return is_pkg_installed(ctx.adb, pkg, ctx.installed)
         ctx.log("  [warn] gagal auto-install %s dari cache: %s" % (key, r.get("error") or r.get("detail")))
 
-    # 2. Official first-party direct fetch (if opted in)
+    # 2. Official first-party direct fetch
     if auto_fetch and spec.get("source") == "official_direct":
         abi = device_abi(ctx.adb)
-        to_get = [key] + [c for c in spec.get("companion", ()) if CATALOG.get(c, {}).get("source") == "official_direct"]
+        to_get = [key] + [c for c in comps if CATALOG.get(c, {}).get("source") == "official_direct"]
         fetch(apks_dir, keys=to_get, abi=abi, log=ctx.log)
         if find_cached(apks_dir, key):
             r = install_cached(ctx.adb, apks_dir, key, log=ctx.log)
-            for comp in spec.get("companion", ()):
+            for comp in comps:
                 if find_cached(apks_dir, comp):
                     install_cached(ctx.adb, apks_dir, comp, log=ctx.log)
             if r.get("ok"):
                 ctx.refresh_installed()
                 return is_pkg_installed(ctx.adb, pkg, ctx.installed)
 
-    # 3. Official Play Store UI install (if opted in and Play Store is present)
-    if allow_play:
-        pr = play_install(ctx.adb, apks_dir, [key], log=ctx.log)
-        if pr.get("results", {}).get(key, {}).get("ok"):
-            ctx.refresh_installed()
-            return is_pkg_installed(ctx.adb, pkg, ctx.installed)
+    # 3. Official Play Store UI install (if Play Store is present & signed in)
+    if allow_play and spec.get("source") == "play_or_cache":
+        if is_pkg_installed(ctx.adb, "com.android.vending", ctx.installed):
+            pr = play_install(ctx.adb, apks_dir, [key], log=ctx.log)
+            if pr.get("results", {}).get(key, {}).get("ok"):
+                ctx.refresh_installed()
+                return is_pkg_installed(ctx.adb, pkg, ctx.installed)
 
     return None
+
+
+def provision_for_plan(ctx, plan_items):
+    """Upfront APK provisioning at the start of `romstab run` so missing benchmark/player apps are installed early."""
+    if ctx.install_apks == "off":
+        return
+    if ctx.install_apks == "all":
+        for key in CATALOG:
+            if find_cached(ctx.apks_dir, key):
+                ensure_package(ctx, key, apks_dir=ctx.apks_dir, auto_install=True,
+                               auto_fetch=False, allow_play=False)
+
+    need_player = False
+    bench_flows = []
+    for tname, params in plan_items:
+        if tname in ("video", "thermal_loop"):
+            need_player = True
+        elif tname == "bench":
+            fl = params.get("flows") or "3dmark_wildlife_stress,pcmark_work,geekbench6_cpu,androbench,antutu"
+            if isinstance(fl, str):
+                bench_flows.extend(x.strip() for x in fl.split(",") if x.strip())
+            else:
+                bench_flows.extend(fl)
+
+    if need_player and not any(p in ctx.installed for p in ("org.videolan.vlc", "is.xyz.mpv")):
+        ctx.log("=== setup: menyiapkan aplikasi video player ===")
+        ensure_package(ctx, "vlc", apks_dir=ctx.apks_dir, auto_install=True,
+                       auto_fetch=ctx.auto_fetch, allow_play=False)
+
+    if bench_flows:
+        ctx.log("=== setup: menyiapkan aplikasi benchmark (%s) ===" % ", ".join(dict.fromkeys(bench_flows)))
+        has_vending = "com.android.vending" in ctx.installed
+        play_usable = ctx.play_install and has_vending
+        if not has_vending:
+            ctx.log("  [info] Google Play Store tidak ada di ROM ini (Vanilla): memakai cache ./apks & unduhan resmi langsung")
+        seen_pkgs = set()
+        for fname in dict.fromkeys(bench_flows):
+            try:
+                flow = ui.load_flow(fname)
+            except FileNotFoundError:
+                continue
+            pkg = flow.get("package")
+            if not pkg or pkg in seen_pkgs:
+                continue
+            seen_pkgs.add(pkg)
+            got = ensure_package(ctx, pkg, apks_dir=ctx.apks_dir, auto_install=True,
+                                 auto_fetch=ctx.auto_fetch, allow_play=play_usable)
+            if not got and play_usable:
+                # If Play Store is not signed in, don't retry Play Store for every remaining app
+                play_usable = False
