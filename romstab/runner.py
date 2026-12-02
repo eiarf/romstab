@@ -16,7 +16,7 @@ from .report import generate
 from .suites import SUITES
 from .tests import REGISTRY
 
-HEAVY_TESTS = {"cpu", "thermal_loop", "bench", "monkey", "video"}
+HEAVY_TESTS = {"cpu", "thermal_loop", "bench", "monkey", "camera", "video"}
 EXIT = {"PASS": 0, "SKIP": 0, "WARN": 1, "FAIL": 2, "ERROR": 3}
 
 

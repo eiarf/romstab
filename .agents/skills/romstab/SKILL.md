@@ -29,7 +29,11 @@ Select the lightest command that satisfies the user's goal:
 - **Overnight endurance soak**: `python -m romstab run --suite soak --hours 8`
 - **Targeted subsystem**: `python -m romstab run --tests <t1,t2> --set <test.param=val>`
   - Available tests (`16`): `sanity`, `launch`, `ui_render`, `screen`, `rotation`, `toggles`, `camera`, `video`, `memory`, `io`, `thermal_loop`, `cpu`, `bench`, `monkey`, `sleep`, `reboot`.
-  - Note: `romstab run` automatically provisions needed APKs upfront (from `./apks/`, official HTTPS download, or signed-in Google Play Store) and protects the phone with USB charging pause + active thermal safety cutoff (`--max-bat-temp 45`, `--max-cpu-temp 96`).
+  - **Automatic APK provisioning & benchmark fallback**: `romstab run` provisions needed APKs upfront (from `./apks/`, official HTTPS download, or signed-in Google Play Store). When a requested `play_or_cache` flow (e.g., `3dmark_wildlife_stress` in `standard`) is absent and `auto_fetch` is active, `bench` automatically falls back to `antutu` (pairing `antutu_3d_lite` on `RAM <= 3.5 GB` / `OpenGL ES < 3.2` / non-Vulkan devices, or `antutu_3d` otherwise).
+  - **Thermal, battery, & stay-awake defaults**:
+    - USB charging remains **enabled** by default (`pause_charging=False`) so VBUS supports power draw and `svc power stayon usb` keeps the screen awake (pass `--pause-charging` only to opt in).
+    - `check_safety_guard` aborts heavy/media tests (`cpu`, `thermal_loop`, `bench`, `monkey`, `camera`, `video`) cleanly before shutdown when `th_status >= 5` (`THERMAL_STATUS_EMERGENCY`), `temps.cpu >= 98.0°C` sustained `> 30s` (`103.0°C` immediate), `temps.battery >= 46.0°C`, `temps.skin >= 48.0°C`, or `bat.level < 20%`.
+    - `cooldown_if_hot` automatically waits between heavy tests (`cpu`, `thermal_loop`, `bench`, `monkey`, `camera`, `video`) until `temps.cpu < 65.0°C` (max `120s`).
 - **True unplugged deep-sleep test**: Only use `--tests sleep --set sleep.unplugged=true --set sleep.minutes=60` if the user explicitly confirms they are ready to unplug USB now and replug later.
 
 Launch `run` as a background command with a completion notification / timer, and check progress when needed via:

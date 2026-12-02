@@ -524,6 +524,26 @@ def run_selftest():
         finally:
             ui_mod.load_flow = orig_load
             tb_mod.load_flow = orig_load
+
+        # Verify camera and video abort cleanly (WARN, not FAIL/SKIP) when check_safety_guard triggers
+        from .context import Result
+        from .tests.t_media import camera as cam_fn, video as vid_fn
+
+        mctx = Ctx(MockAdb(), os.path.join(tmp, "media_guard"), apks_dir=fb_apks,
+                   auto_fetch=False, play_install=False, log_stream=buf)
+        try:
+            mctx.samples.append({"t": time.time(), "th_status": 5, "temps": {"cpu": 92.0, "battery": 35.0}, "bat": {"level": 60}})
+            cam_res = Result("camera", "camera", dict(runner.REGISTRY["camera"]["defaults"], cycles=5))
+            cam_fn(mctx, cam_res, cam_res.params)
+            assert cam_res.status == "WARN" and cam_res.metrics.get("safety_cutoff"), cam_res.to_dict()
+            assert cam_res.metrics.get("cycles_ran") == 0
+
+            vid_res = Result("video", "video", dict(runner.REGISTRY["video"]["defaults"], record_count=2, record_s=5))
+            vid_fn(mctx, vid_res, vid_res.params)
+            assert vid_res.status == "WARN" and vid_res.metrics.get("safety_cutoff"), vid_res.to_dict()
+        finally:
+            mctx.close()
+        assert "camera" in runner.HEAVY_TESTS and "video" in runner.HEAVY_TESTS
         checks.append("zeroflte_fallback_and_safety_guards")
     finally:
         runner.Adb = orig_adb
