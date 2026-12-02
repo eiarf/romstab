@@ -30,6 +30,7 @@ HINTS = {
     "system_restart": "Soft reboot (system_server mati). Ini blocker P0.",
     "unexpected_reboot": "Reboot tak terduga. Lihat dropbox/unexpected_reboot_* (SYSTEM_LAST_KMSG) dan sys.boot.reason.",
     "device_offline": "Device hilang dari adb (reboot, hang, atau masalah USB).",
+    "usb_disconnect": "Koneksi USB/adb sempat reset sesaat lalu pulih otomatis. Cek driver USB gadget kernel (dwc3/phy), drop VBUS saat beban tinggi, atau kabel USB.",
     "thermal_shutdown": "Shutdown karena suhu. Cek thermal config/HAL.",
     "rescue_party": "Rescue Party aktif karena crash berulang. Ini blocker P0.",
     "media_error": "Error codec/media. Cek media_codecs*.xml, blob Codec2/OMX, dan avc untuk mediacodec.",

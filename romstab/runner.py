@@ -254,13 +254,22 @@ def run(args):
         for test, params in (plan if plan is not None else plan_iter(args)):
             counts[test] = counts.get(test, 0) + 1
             label = test if counts[test] == 1 else "%s#%d" % (test, counts[test])
-            if ctx.device_lost:
-                r = Result(label, test, params)
-                r.status = "SKIP"
-                r.note("Dilewati: device hilang dari adb", "skip")
-                r.start = r.end = time.time()
-                results.append(r)
-                continue
+            if ctx.device_lost or not ctx.adb.online():
+                if ctx.ensure_online(timeout=25.0):
+                    ctx.log("  [adb-recover] koneksi device pulih -> melanjutkan tes %s" % label)
+                    try:
+                        ctx.guard.prepare()
+                        ctx.wake_unlock()
+                    except AdbError:
+                        pass
+                else:
+                    ctx.device_lost = True
+                    r = Result(label, test, params)
+                    r.status = "SKIP"
+                    r.note("Dilewati: device hilang dari adb (auto-recover gagal)", "skip")
+                    r.start = r.end = time.time()
+                    results.append(r)
+                    continue
             r = run_one(ctx, label, test, params)
             results.append(r)
             ctx.write_state(tests_done=len(results),

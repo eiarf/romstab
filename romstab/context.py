@@ -12,7 +12,7 @@ from contextlib import contextmanager
 
 from . import radios as R
 from .adb import AdbError
-from .detect import CRIT, ERR, Scanner
+from .detect import CRIT, ERR, WARN, Scanner
 from .monitor import EventLog, LogStream, Sampler
 
 STATUS_ORDER = ["PASS", "SKIP", "WARN", "ERROR", "FAIL"]
@@ -194,6 +194,9 @@ class Ctx:
         self.offline_since = None
         self._offline_flagged = False
         self.device_lost = False
+        self._recover_busy = threading.Lock()
+        self._last_recover_t = 0.0
+        self._recover_stage = 0
         self.topology = {}
         self.screen = (1080, 2340)
         self.streams = []
@@ -223,7 +226,68 @@ class Ctx:
         self.events.current_test = name
 
     def sh(self, cmd, timeout=60, root=False):
-        return self.adb.shell(cmd, timeout=timeout, root=root)
+        try:
+            return self.adb.shell(cmd, timeout=timeout, root=root)
+        except AdbError as e:
+            if not self.expecting_reboot and self.adb.is_transport_error(str(e)):
+                if self.try_recover_adb(reason="shell putus saat %s" % self.current_test,
+                                        allow_daemon_restart=True, cooldown_s=5.0):
+                    return self.adb.shell(cmd, timeout=timeout, root=root)
+            raise
+
+    def try_recover_adb(self, reason="", allow_daemon_restart=True, cooldown_s=10.0):
+        """Attempt non-destructive adb reconnect / daemon restart when USB gadget (e.g. dwc3) glitches."""
+        if self.expecting_reboot:
+            return False
+        with self._recover_busy:
+            if self.adb.online() and self.adb._ping_shell():
+                self.offline_since = None
+                self._offline_flagged = False
+                self.device_lost = False
+                self._recover_stage = 0
+                return True
+            now = time.time()
+            if now - self._last_recover_t < cooldown_s and (not allow_daemon_restart or self._recover_stage >= 2):
+                return self.adb.online()
+            self._last_recover_t = now
+            ok, method = self.adb.recover(allow_daemon_restart=allow_daemon_restart, log=self.log)
+            if ok:
+                self.offline_since = None
+                self._offline_flagged = False
+                self.device_lost = False
+                self._recover_stage = 0
+                if method != "already_online":
+                    self.log("  [adb-recover] koneksi adb pulih otomatis via %s (%s)" % (method, reason or self.current_test))
+                    self.events.add({
+                        "sev": WARN,
+                        "cat": "usb_disconnect",
+                        "key": "transient adb/USB disconnect recovered (%s)" % method,
+                        "msg": "Koneksi adb sempat putus (%s) lalu pulih via %s — cek USB gadget/dwc3 atau kabel" % (
+                            reason or self.current_test, method),
+                    })
+                    try:
+                        self.adb.shell("svc power stayon usb 2>/dev/null", timeout=10)
+                    except AdbError:
+                        pass
+                return True
+            return False
+
+    def ensure_online(self, timeout=25.0):
+        """Ensure device is online before starting/continuing a test; tries Stage 1+2 recovery before giving up."""
+        if self.adb.online():
+            self.device_lost = False
+            return True
+        if self.try_recover_adb(reason="pre-test check (%s)" % self.current_test,
+                                allow_daemon_restart=True, cooldown_s=0.0):
+            return True
+        ok, _ = poll(self.adb.online, timeout=max(1.0, timeout), interval=2.0)
+        if ok:
+            self.adb.after_reconnect()
+            self.offline_since = None
+            self._offline_flagged = False
+            self.device_lost = False
+            self._recover_stage = 0
+        return ok
 
     def key(self, name):
         k = str(name)
@@ -437,18 +501,47 @@ class Ctx:
         if s.get("offline"):
             if self.offline_since is None:
                 self.offline_since = s["t"]
+                self._recover_stage = 0
             elif not self.expecting_reboot:
                 gone = s["t"] - self.offline_since
-                if gone > 30 and not self._offline_flagged:
+                if gone >= 8 and self._recover_stage == 0:
+                    self._recover_stage = 1
+                    threading.Thread(
+                        target=self.try_recover_adb,
+                        kwargs={"reason": "offline %.0fs saat %s" % (gone, self.current_test),
+                                "allow_daemon_restart": False, "cooldown_s": 5.0},
+                        daemon=True,
+                    ).start()
+                elif gone >= 22 and self._recover_stage == 1:
+                    self._recover_stage = 2
+                    threading.Thread(
+                        target=self.try_recover_adb,
+                        kwargs={"reason": "offline %.0fs saat %s" % (gone, self.current_test),
+                                "allow_daemon_restart": True, "cooldown_s": 5.0},
+                        daemon=True,
+                    ).start()
+                elif gone >= 55 and (s["t"] - self._last_recover_t) >= 35.0:
+                    threading.Thread(
+                        target=self.try_recover_adb,
+                        kwargs={"reason": "offline %.0fs saat %s" % (gone, self.current_test),
+                                "allow_daemon_restart": True, "cooldown_s": 25.0},
+                        daemon=True,
+                    ).start()
+                if gone > 60 and self._recover_stage >= 2 and not self._offline_flagged and not self.adb.online():
                     self._offline_flagged = True
-                    self.events.add({"sev": CRIT, "cat": "device_offline", "key": "device offline > 30s",
-                                     "msg": "Device hilang dari adb selama tes %s" % self.current_test})
-                if gone > 300:
+                    self.events.add({"sev": CRIT, "cat": "device_offline", "key": "device offline > 60s",
+                                     "msg": "Device hilang dari adb > 60s selama tes %s (auto-recover gagal)" % self.current_test})
+                if gone > 300 and not self.adb.online():
                     self.device_lost = True
         else:
+            if self.offline_since is not None and not self.expecting_reboot:
+                gone = s["t"] - self.offline_since
+                if gone >= 5.0:
+                    self.log("  [adb-recover] sampler kembali online setelah %.0fs" % gone)
             self.offline_since = None
             self._offline_flagged = False
             self.device_lost = False
+            self._recover_stage = 0
             bid = s.get("boot")
             if bid and self.last_boot_id and bid != self.last_boot_id and bid not in self.known_boot_ids:
                 if not self.expecting_reboot:
@@ -560,6 +653,11 @@ class Ctx:
         if target_cpu_c is None:
             target_cpu_c = self.cooldown_cpu_c
         s = self.latest_sample()
+        if not s:
+            return
+        if time.time() - s.get("t", 0) > 20.0 and not self.ensure_online(timeout=20.0):
+            return
+        s = self.latest_sample()
         cpu_c = (s.get("temps") or {}).get("cpu") if s else None
         if cpu_c is None or cpu_c < target_cpu_c:
             return
@@ -569,6 +667,10 @@ class Ctx:
         while time.time() - t0 < max_wait_s and not self.device_lost:
             time.sleep(3.0)
             s = self.latest_sample()
+            if s and time.time() - s.get("t", 0) > 20.0 and not self.adb.online():
+                if not self.ensure_online(timeout=15.0):
+                    break
+                s = self.latest_sample()
             cpu_c = (s.get("temps") or {}).get("cpu") if s else None
             if cpu_c is not None and cpu_c < target_cpu_c:
                 self.log("  [cooldown] suhu CPU turun ke %.1f°C setelah %.0fs" % (cpu_c, time.time() - t0))
@@ -578,7 +680,7 @@ class Ctx:
                 self.log("  [cooldown] %.0fs/%ds | cpu=%s°C" % (
                     time.time() - t0, int(max_wait_s), ("%.1f" % cpu_c) if cpu_c is not None else "?"))
         self.log("  [cooldown] lanjut setelah %ds (cpu=%s°C)" % (
-            int(max_wait_s), ("%.1f" % cpu_c) if cpu_c is not None else "?"))
+            int(time.time() - t0), ("%.1f" % cpu_c) if cpu_c is not None else "?"))
 
     @contextmanager
     def stress_power_guard(self):

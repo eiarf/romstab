@@ -59,7 +59,9 @@ def find(nodes, key, pattern, nth=0):
     rx = re.compile(pattern)
     hits = []
     for n in nodes or []:
-        vals = {"text": [n["text"]], "desc": [n["desc"]], "id": [n["id"]], "any": [n["text"], n["desc"]]}[key]
+        short_id = n["id"].split("/")[-1] if n.get("id") else ""
+        vals = {"text": [n["text"]], "desc": [n["desc"]], "id": [n["id"]],
+                "any": [n["text"], n["desc"], short_id]}[key]
         if any(v and rx.search(v) for v in vals):
             w = n["bounds"][2] - n["bounds"][0]
             h = n["bounds"][3] - n["bounds"][1]
@@ -171,16 +173,44 @@ def load_flow(name_or_path):
     raise FileNotFoundError(name_or_path)
 
 
-def _scroll_container(adb, nodes, size):
-    """Scroll inside a UIAutomator scrollable container if present, otherwise full-screen swipe up."""
+def _dismiss_usb_popup(adb, nodes):
+    """Dismiss Android's modal 'Select USB mode' chooser if a transient USB reset popped it over the app."""
+    if nodes and any(n.get("text") == "Select USB mode" for n in nodes):
+        try:
+            key(adb, "BACK")
+            time.sleep(0.6)
+            return dump(adb, retries=1)
+        except AdbError:
+            pass
+    return nodes
+
+
+def _matches_cond(adb, nodes, cond):
+    if not cond:
+        return False
+    if "top" in cond:
+        top = top_activity(adb)
+        if top and re.search(cond["top"], top):
+            return True
+    ck, cpat = selector(cond)
+    if ck and nodes is not None and find(nodes, ck, cpat) is not None:
+        return True
+    return False
+
+
+def _scroll_container(adb, nodes, size, direction="up"):
+    """Scroll inside a UIAutomator scrollable container if present, otherwise full-screen swipe."""
     scr = next((n for n in (nodes or []) if n.get("scrollable") and (n["bounds"][3] - n["bounds"][1]) > 200), None)
     if scr:
         x1, y1, x2, y2 = scr["bounds"]
         cx = (x1 + x2) // 2
-        adb.shell("input swipe %d %d %d %d 300" % (cx, int(y1 + (y2 - y1) * 0.78), cx, int(y1 + (y2 - y1) * 0.22)),
-                  timeout=20)
+        if direction == "down":
+            sy1, sy2 = int(y1 + (y2 - y1) * 0.24), int(y1 + (y2 - y1) * 0.78)
+        else:
+            sy1, sy2 = int(y1 + (y2 - y1) * 0.78), int(y1 + (y2 - y1) * 0.22)
+        adb.shell("input swipe %d %d %d %d 300" % (cx, sy1, cx, sy2), timeout=20)
     else:
-        swipe_dir(adb, "up", size, 300)
+        swipe_dir(adb, direction, size, 300)
 
 
 def _guarded_sleep(ctx, sec, res, watch_pkgs=()):
@@ -232,7 +262,7 @@ def _wait_for(ctx, st, pkg, res, require_alive=False, alive_pkgs=None):
                 res["_last_hb"] = now
                 ctx.heartbeat("bench:%s" % res.get("name", "flow"), now - res.get("_t0", t0), timeout)
                 ctx.ensure_awake()
-        nodes = dump(adb, retries=1)
+        nodes = _dismiss_usb_popup(adb, dump(adb, retries=1))
         hit = find(nodes, k, pat, int(st.get("nth", 0))) if nodes is not None else None
         if nodes is not None and (bool(hit) != gone):
             return True, "ditemukan setelah %.0fs" % (time.time() - t0)
@@ -291,10 +321,13 @@ def _step(ctx, pkg, st, shots_dir, res):
         ctx.ensure_awake()
         k, pat = selector(st)
         timeout = float(st.get("timeout", 20))
+        max_sc = int(st.get("max_scroll", 4))
         scrolls = 0
         t0 = time.time()
         while True:
-            nodes = dump(adb, retries=1)
+            nodes = _dismiss_usb_popup(adb, dump(adb, retries=1))
+            if st.get("skip_if") and _matches_cond(adb, nodes, st["skip_if"]):
+                return True, "dilewati (skip_if terpenuhi)"
             n = find(nodes, k, pat, int(st.get("nth", 0))) if nodes else None
             if n:
                 tap_xy(adb, *n["center"])
@@ -307,8 +340,9 @@ def _step(ctx, pkg, st, shots_dir, res):
                     time.sleep(float(st.get("after", 1.5)))
                     return True, "fallback_xy @(%d,%d) setelah selector %s=%r timeout" % (fx, fy, k, pat)
                 return False, "elemen %s=%r tidak ditemukan" % (k, pat)
-            if st.get("scroll") and nodes is not None and scrolls < int(st.get("max_scroll", 6)):
-                _scroll_container(adb, nodes, ctx.screen)
+            if st.get("scroll") and nodes is not None and scrolls < max_sc * 2:
+                sdir = "up" if scrolls < max_sc else "down"
+                _scroll_container(adb, nodes, ctx.screen, sdir)
                 scrolls += 1
             time.sleep(float(st.get("poll", 1.5)))
     if act == "wait":

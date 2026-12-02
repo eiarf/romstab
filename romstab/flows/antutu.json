@@ -6,16 +6,42 @@
     "com.antutu.benchmark.full",
     "com.antutu.benchmark.full.lite"
   ],
-  "description": "AnTuTu full benchmark (CPU/GPU/MEM/UX, ~8-12 min). Auto-pairs with AnTuTu 3D / 3D Lite plugin. TEMPLATE.",
+  "description": "AnTuTu full benchmark (CPU/GPU/MEM/UX, ~8-15 min). Auto-pairs with AnTuTu 3D / 3D Lite plugin.",
   "steps": [
     {"action": "launch"},
-    {"action": "sleep", "sec": 6},
-    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "scroll": true, "max_scroll": 4, "timeout": 10, "optional": true},
-    {"action": "tap", "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$", "timeout": 5, "optional": true},
-    {"action": "tap", "any": "(?i)^(test|test now|install&test|start test|run|start)$", "scroll": true, "max_scroll": 3, "timeout": 30},
-    {"action": "tap", "any": "(?i)^(ok|allow|confirm|continue|install|while using the app)$", "timeout": 6, "optional": true},
+    {"action": "sleep", "sec": 5},
+    {
+      "action": "tap",
+      "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$",
+      "skip_if": {"any": "(?i)^(main_test_start|main_test_start_flash|homeScrollView|test now|test again|retest)$"},
+      "scroll": true,
+      "max_scroll": 4,
+      "timeout": 8,
+      "optional": true
+    },
+    {
+      "action": "tap",
+      "any": "(?i)^(agree|accept|i agree|ok|confirm|allow|skip|got it|while using the app)$",
+      "skip_if": {"any": "(?i)^(main_test_start|main_test_start_flash|test now|test again|retest)$"},
+      "timeout": 5,
+      "optional": true
+    },
+    {
+      "action": "tap",
+      "any": "(?i)^(main_test_start|main_test_start_flash|main_test_start_title|test|test now|install\\s*&\\s*test|start test|run|start|test again|retest)$",
+      "scroll": true,
+      "max_scroll": 3,
+      "timeout": 30
+    },
+    {
+      "action": "tap",
+      "any": "(?i)^(ok|allow|confirm|continue|install|while using the app)$",
+      "skip_if": {"top": "(?i)(ActivityScoreBench|UnityPlayerActivity)"},
+      "timeout": 6,
+      "optional": true
+    },
     {"action": "sleep", "sec": 90},
-    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again", "timeout": 2100, "poll": 20},
+    {"action": "monitor_until", "any": "(?i)total score|^score$|retest|test again|tv_score", "timeout": 2100, "poll": 20},
     {"action": "sleep", "sec": 5},
     {"action": "screenshot", "name": "antutu_result"},
     {"action": "extract", "fields": {

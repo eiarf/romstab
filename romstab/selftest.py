@@ -570,6 +570,120 @@ def run_selftest():
             mctx.close()
         assert "camera" in runner.HEAVY_TESTS and "video" in runner.HEAVY_TESTS
         checks.append("zeroflte_fallback_and_safety_guards")
+
+        # 6. Multi-stage adb auto-recovery (Stage 1 reconnect + Stage 2 daemon restart) & AnTuTu scrolled/USB-popup UI
+        from .adb import AdbError
+
+        class UsbGlitchMock(MockAdb):
+            def __init__(self, need_stage=1):
+                super().__init__()
+                self.need_stage = need_stage
+                self.wedged = True
+                self.calls = []
+
+            def run(self, args, timeout=60, binary=False):
+                self.calls.append(tuple(args))
+                if args[0] == "reconnect" and self.need_stage == 1:
+                    self.wedged = False
+                    return 0, "reconnecting\n", ""
+                if args[0] == "start-server" and self.need_stage == 2:
+                    self.wedged = False
+                    return 0, "", ""
+                if self.wedged:
+                    if args[0] == "get-state":
+                        return 1, "", "error: device offline\n"
+                    if args[0] == "shell":
+                        return 1, "", "error: device offline\n"
+                return super().run(args, timeout=timeout, binary=binary)
+
+            def _respond(self, c):
+                if c == "echo ok":
+                    return "ok\n"
+                return super()._respond(c)
+
+        # Stage 1: transient USB disconnect mid-command (`ctx.sh`) recovers via `adb reconnect` & logs WARN usb_disconnect
+        g1 = UsbGlitchMock(need_stage=1)
+        rctx1 = Ctx(g1, os.path.join(tmp, "rec_s1"), log_stream=buf)
+        try:
+            out_s1 = rctx1.sh("echo ok")
+            assert out_s1.strip() == "ok" and not rctx1.device_lost
+            ev_s1 = rctx1.events.summary_for("setup")
+            assert any(u["cat"] == "usb_disconnect" for u in ev_s1["unique"]), ev_s1
+        finally:
+            rctx1.close()
+
+        # Stage 2: wedged host daemon + `device_lost=True` recovers via `kill-server` + `start-server` in `ensure_online`
+        g2 = UsbGlitchMock(need_stage=2)
+        rctx2 = Ctx(g2, os.path.join(tmp, "rec_s2"), log_stream=buf)
+        try:
+            rctx2.device_lost = True
+            assert rctx2.ensure_online(timeout=5.0) is True
+            assert not rctx2.device_lost
+            assert ("kill-server",) in g2.calls and ("start-server",) in g2.calls
+        finally:
+            rctx2.close()
+
+        # AnTuTu UI flow resilience: USB popup + scrolled-down homeScrollView recovers back to top & taps main_test_start
+        class ScrolledAntutuMock(MockAdb):
+            def __init__(self):
+                super().__init__()
+                self.usb_popup = True
+                self.scrolled_bottom = True
+                self.tapped_start = False
+
+            def _respond(self, c):
+                if c == "echo ok":
+                    return "ok\n"
+                if "input keyevent KEYCODE_BACK" in c:
+                    self.usb_popup = False
+                    return ""
+                if c.startswith("input swipe "):
+                    parts = [int(x) for x in c.split()[2:6]]
+                    if parts[3] > parts[1]:  # swipe down -> scrolled back to top!
+                        self.scrolled_bottom = False
+                    return ""
+                if c.startswith("input tap "):
+                    self.tapped_start = True
+                    return ""
+                if "dumpsys activity activities" in c and self.tapped_start:
+                    return "  topResumedActivity=ActivityRecord{u0 com.antutu.ABenchMark/.ui.test.activity.ActivityScoreBench}\n"
+                if "uiautomator dump" in c:
+                    if self.usb_popup:
+                        return ('<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+                                '<node index="0" text="Select USB mode" content-desc="" resource-id="" '
+                                'class="android.widget.TextView" package="com.android.settings" clickable="false" '
+                                'enabled="true" scrollable="false" checked="false" bounds="[100,500][500,580]"/>'
+                                '</hierarchy>')
+                    if self.scrolled_bottom:
+                        return ('<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+                                '<node index="0" text="" content-desc="" resource-id="com.antutu.ABenchMark:id/homeScrollView" '
+                                'class="android.widget.ScrollView" package="com.antutu.ABenchMark" clickable="false" '
+                                'enabled="true" scrollable="true" checked="false" bounds="[200,150][1200,700]"/>'
+                                '<node index="1" text="MORE" content-desc="" resource-id="com.antutu.ABenchMark:id/homeTempMonMore" '
+                                'class="android.widget.Button" package="com.antutu.ABenchMark" clickable="true" '
+                                'enabled="true" scrollable="false" checked="false" bounds="[850,520][1150,620]"/>'
+                                '</hierarchy>')
+                    return ('<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+                            '<node index="0" text="" content-desc="" resource-id="com.antutu.ABenchMark:id/homeScrollView" '
+                            'class="android.widget.ScrollView" package="com.antutu.ABenchMark" clickable="false" '
+                            'enabled="true" scrollable="true" checked="false" bounds="[200,150][1200,700]"/>'
+                            '<node index="1" text="" content-desc="Test Now" resource-id="com.antutu.ABenchMark:id/main_test_start" '
+                            'class="android.widget.LinearLayout" package="com.antutu.ABenchMark" clickable="true" '
+                            'enabled="true" scrollable="false" checked="false" bounds="[350,280][620,440]"/>'
+                            '</hierarchy>')
+                return super()._respond(c)
+
+        sam = ScrolledAntutuMock()
+        uctx = Ctx(sam, os.path.join(tmp, "antutu_ui"), log_stream=buf)
+        try:
+            ant_flow = dict(ui_mod.load_flow("antutu"))
+            ant_flow["steps"] = ant_flow["steps"][:6]  # launch -> EULA skip -> start tap -> post-tap skip_if
+            ant_flow["steps"][1] = {"action": "sleep", "sec": 0.1}
+            fres = ui_mod.run_flow(uctx, ant_flow, os.path.join(tmp, "antutu_ui", "shots"))
+            assert fres["ok"] and sam.tapped_start and not sam.usb_popup, fres
+        finally:
+            uctx.close()
+        checks.append("adb_auto_recover_and_antutu_calibration")
     finally:
         runner.Adb = orig_adb
         if orig_env is None:

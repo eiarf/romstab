@@ -6,13 +6,15 @@ import re
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 
 # Messages printed by adb itself (lowercase "error:") when the transport is gone.
 _FATAL_ERR = re.compile(
-    r"^(?:error|adb): .*(?:no devices|device offline|not found|unauthorized|authorizing|is offline|closed|protocol fault)",
-    re.M,
+    r"^(?:error|adb): .*(?:no devices|device offline|not found|unauthorized|authorizing|is offline|closed|protocol fault|cannot connect to daemon)",
+    re.M | re.I,
 )
+_GLOBAL_CMDS = {("devices",), ("kill-server",), ("start-server",), ("version",), ("reconnect", "offline")}
 
 
 class AdbError(RuntimeError):
@@ -46,6 +48,14 @@ class Adb:
         self.serial = serial or os.environ.get("ANDROID_SERIAL") or None
         self.root_mode = root_mode
         self.root_kind = None  # None | "adbd" | "su" | "su0"
+        self._recover_lock = threading.Lock()
+
+    @staticmethod
+    def is_transport_error(msg: str) -> bool:
+        s = str(msg or "")
+        if _FATAL_ERR.search(s):
+            return True
+        return bool(re.search(r"device offline|device '.*' not found|transport.*closed|protocol fault|broken pipe", s, re.I))
 
     # ------------------------------------------------------------------ basics
     def base(self):
@@ -55,8 +65,11 @@ class Adb:
         return cmd
 
     def run(self, args, timeout=60, binary=False):
+        alist = list(args)
+        is_global = tuple(alist[:2]) in _GLOBAL_CMDS or tuple(alist[:1]) in _GLOBAL_CMDS
+        prefix = [self.path] if is_global else self.base()
         try:
-            p = subprocess.run(self.base() + list(args), stdout=subprocess.PIPE,
+            p = subprocess.run(prefix + alist, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise AdbError("timeout %ss: adb %s" % (timeout, " ".join(str(a) for a in args)[:160]))
@@ -190,6 +203,76 @@ class Adb:
                 self.wait_boot(timeout=60)
             except AdbError:
                 pass
+
+    def after_reconnect(self):
+        if self.root_kind == "adbd":
+            try:
+                if self.shell("id -u", timeout=8).strip() != "0":
+                    self.run(["root"], timeout=15)
+                    time.sleep(1.5)
+                    self.run(["wait-for-device"], timeout=20)
+            except AdbError:
+                pass
+
+    def _ping_shell(self):
+        try:
+            return self.shell("echo ok", timeout=8).strip() == "ok"
+        except AdbError:
+            return False
+
+    def recover(self, allow_daemon_restart=True, wait_s=8.0, daemon_wait_s=15.0, log=None):
+        """Auto-recover a wedged USB/TCP adb connection (e.g. kernel dwc3 reset) before declaring device_lost.
+
+        Stage 1: `adb reconnect offline` + `adb [-s serial] reconnect` (or `connect` on TCP).
+        Stage 2: `adb kill-server` + `adb start-server` (when host WinUSB/daemon transport is wedged).
+        Returns `(ok: bool, method: str)`.
+        """
+        with self._recover_lock:
+            if self.online() and self._ping_shell():
+                return True, "already_online"
+            if log:
+                log("  [adb-recover] transport adb terputus -> mencoba Stage 1 (adb reconnect)...")
+            try:
+                self.run(["reconnect", "offline"], timeout=10)
+            except AdbError:
+                pass
+            if not self.online():
+                try:
+                    if self.is_tcp() and self.serial:
+                        self.run(["connect", self.serial], timeout=10)
+                    else:
+                        self.run(["reconnect"], timeout=10)
+                except AdbError:
+                    pass
+            t0 = time.time()
+            while time.time() - t0 < wait_s:
+                if self.online():
+                    self.after_reconnect()
+                    if self._ping_shell():
+                        return True, "adb_reconnect"
+                time.sleep(1.0)
+
+            if not allow_daemon_restart:
+                return False, "reconnect_failed"
+
+            if log:
+                log("  [adb-recover] Stage 1 belum pulih -> mencoba Stage 2 (adb kill-server & start-server)...")
+            try:
+                self.run(["kill-server"], timeout=15)
+                time.sleep(1.5)
+                self.run(["start-server"], timeout=20)
+                if self.is_tcp() and self.serial:
+                    self.run(["connect", self.serial], timeout=10)
+            except AdbError:
+                pass
+            t1 = time.time()
+            while time.time() - t1 < daemon_wait_s:
+                if self.online():
+                    self.after_reconnect()
+                    if self._ping_shell():
+                        return True, "restart_daemon"
+                time.sleep(1.5)
+            return False, "unrecovered"
 
     def reboot(self, target=None):
         self.run(["reboot"] + ([target] if target else []), timeout=30)
