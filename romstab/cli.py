@@ -423,7 +423,12 @@ def main(argv=None):
     r.add_argument("--interval", type=float, default=5.0, help="interval sampling telemetri (detik)")
     r.add_argument("--temp-warn", type=float, default=44.0, help="ambang WARN suhu baterai/skin (°C)")
     r.add_argument("--max-bat-temp", type=float, default=46.0, help="rem darurat (safety cutoff) suhu baterai (°C)")
-    r.add_argument("--max-cpu-temp", type=float, default=98.0, help="rem darurat suhu CPU bertahan >30s (°C)")
+    r.add_argument("--max-cpu-temp", type=float, default=98.0,
+                   help="rem darurat suhu CPU bertahan >30s (°C; plafon instan otomatis min(103, nilai+5))")
+    r.add_argument("--max-th-status", type=int, choices=[0, 4, 5, 6], default=5,
+                   help="rem darurat th_status Android (default: 5=EMERGENCY; pakai 6 bila device memicu th_status=5 terlalu rendah mis. 80°C; 0=hanya sensor suhu)")
+    r.add_argument("--cooldown-cpu", type=float, default=65.0,
+                   help="target pendinginan suhu CPU antar tes berat (°C, default: 65.0)")
     r.add_argument("--pause-charging", action="store_true",
                    help="opsional: pause USB charging sementara saat stress (default: tetap charge agar tidak drop daya)")
     r.add_argument("--ignore", help="kategori event yang tidak menaikkan status: avc,vintf,pid,thermal,dropbox,...")

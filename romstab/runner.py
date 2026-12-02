@@ -209,6 +209,8 @@ def run(args):
     ctx = Ctx(adb, run_dir, interval=args.interval, temp_warn=args.temp_warn,
               max_bat_temp=getattr(args, "max_bat_temp", 46.0),
               max_cpu_temp=getattr(args, "max_cpu_temp", 98.0),
+              max_th_status=getattr(args, "max_th_status", 5),
+              cooldown_cpu_c=getattr(args, "cooldown_cpu", 65.0),
               pause_charging=getattr(args, "pause_charging", False),
               ignore=ignore, use_dmesg=not args.no_dmesg,
               log_stream=sys.stderr if getattr(args, "json", False) else sys.stdout,
@@ -217,6 +219,10 @@ def run(args):
     ctx.log("romstab %s | device %s (%s) | run dir: %s" % (__version__, props.get("ro.product.model", "?"),
                                                            adb.serial, run_dir))
     ctx.log("root: %s | koneksi: %s" % (adb.root_kind or "tidak ada", "Wi-Fi" if adb.is_tcp() else "USB"))
+    ctx.log("safety guard: th>=%s | cpu>=%.1f°C (>30s) / %.1f°C (instan) | bat>=%.1f°C | bat>=%d%% | cooldown<%.1f°C" % (
+        ctx.max_th_status if ctx.max_th_status > 0 else "off",
+        ctx.max_cpu_temp, min(103.0, ctx.max_cpu_temp + 5.0),
+        ctx.max_bat_temp, ctx.min_bat_pct, ctx.cooldown_cpu_c))
     ctx.collect_topology()
     ctx.screen_size()
     ctx.refresh_installed()
@@ -225,6 +231,10 @@ def run(args):
     provision_for_plan(ctx, preview_items)
     meta = {"version": __version__, "serial": adb.serial, "suite": args.suite, "tests": args.tests,
             "sets": args.set, "hours": args.hours, "start": time.time(), "root": adb.root_kind,
+            "safety_guard": {"max_th_status": ctx.max_th_status, "max_cpu_temp": ctx.max_cpu_temp,
+                             "max_cpu_crit": min(103.0, ctx.max_cpu_temp + 5.0), "max_bat_temp": ctx.max_bat_temp,
+                             "max_skin_temp": ctx.max_skin_temp, "min_bat_pct": ctx.min_bat_pct,
+                             "cooldown_cpu_c": ctx.cooldown_cpu_c},
             "transport": "tcp" if adb.is_tcp() else "usb", "topology": ctx.topology, "screen": ctx.screen,
             "props": {k: v for k, v in props.items() if k.startswith(("ro.product.", "ro.build.", "ro.boot.verified",
                                                                      "ro.vendor.build.security", "ro.soc", "ro.board",
@@ -261,7 +271,7 @@ def run(args):
                 aborted = True
                 break
             if test in HEAVY_TESTS and (plan is None or len(results) < len(plan)):
-                ctx.cooldown_if_hot(target_cpu_c=65.0, max_wait_s=120.0)
+                ctx.cooldown_if_hot(max_wait_s=120.0)
     except KeyboardInterrupt:
         aborted = True
         ctx.log("Dihentikan user (Ctrl+C)")

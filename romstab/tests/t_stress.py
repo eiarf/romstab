@@ -110,10 +110,12 @@ def thermal_loop(ctx, res, p):
 
     loop_rows = []
     cutoff_msg = ""
+    guard_state = {}
     t0 = time.time()
+    last_hb = t0
     with ctx.stress_power_guard():
         for idx in range(1, loops + 1):
-            hot, reason = ctx.check_thermal_cutoff()
+            hot, reason = ctx.check_safety_guard(guard_state)
             if hot:
                 cutoff_msg = reason
                 break
@@ -128,11 +130,19 @@ def thermal_loop(ctx, res, p):
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             te = time.time()
             while proc.poll() is None and time.time() - te < enc_s + 15:
-                hot, reason = ctx.check_thermal_cutoff()
+                hot, reason = ctx.check_safety_guard(guard_state)
                 if hot:
                     cutoff_msg = reason
                     proc.kill()
+                    try:
+                        ctx.sh("pkill -INT screenrecord 2>/dev/null", timeout=10)
+                    except AdbError:
+                        pass
                     break
+                now = time.time()
+                if now - last_hb >= 20.0:
+                    last_hb = now
+                    ctx.heartbeat("thermal_loop", now - t0)
                 try:
                     ctx.swipe_dir("up", 200)
                     ctx.swipe_dir("down", 200)
@@ -172,7 +182,7 @@ def thermal_loop(ctx, res, p):
             ctx.log("  loop %d/%d: %s MB/s | jank %s%% | cpu %s°C bat %s°C" % (
                 idx, loops, tput or "?", row["jank_pct"] if row["jank_pct"] is not None else "?",
                 row["cpu_c"] or "?", row["bat_c"] or "?"))
-            hot, reason = ctx.check_thermal_cutoff()
+            hot, reason = ctx.check_safety_guard(guard_state)
             if hot:
                 cutoff_msg = reason
                 break
@@ -195,8 +205,8 @@ def thermal_loop(ctx, res, p):
         "safety_cutoff": cutoff_msg or None, "thermal": th, "loops": loop_rows,
     })
     if cutoff_msg:
-        ctx.log("  [SAFETY CUTOFF] dihentikan demi keamanan HP: %s" % cutoff_msg)
-        res.fail("Rem darurat suhu aktif (%s) pada loop %d/%d — cek thermal HAL/config ROM"
+        ctx.log("  [SAFETY GUARD] menghentikan thermal_loop lebih awal: %s" % cutoff_msg)
+        res.warn("Thermal loop dihentikan lebih awal oleh safety guard (%s) pada loop %d/%d"
                  % (cutoff_msg, len(loop_rows), loops))
     elif stab_pct is not None and stab_pct < float(p["stability_warn_pct"]):
         res.warn("Loop stability rendah: %.1f%% (< %s%%) — performa turun tajam saat hangat"

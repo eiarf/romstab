@@ -159,7 +159,8 @@ class StateGuard:
 # ============================================================================== ctx
 class Ctx:
     def __init__(self, adb, run_dir, interval=5.0, temp_warn=44.0, max_bat_temp=46.0, max_cpu_temp=98.0,
-                 max_skin_temp=48.0, min_bat_pct=20, pause_charging=False, ignore=(), use_dmesg=True, log_stream=None,
+                 max_skin_temp=48.0, max_th_status=5, min_bat_pct=20, cooldown_cpu_c=65.0,
+                 pause_charging=False, ignore=(), use_dmesg=True, log_stream=None,
                  apks_dir="apks", install_apks="auto", auto_fetch=True, play_install=True):
         self.adb = adb
         self.run_dir = run_dir
@@ -168,7 +169,9 @@ class Ctx:
         self.max_bat_temp = max_bat_temp
         self.max_cpu_temp = max_cpu_temp
         self.max_skin_temp = max_skin_temp
+        self.max_th_status = int(max_th_status)
         self.min_bat_pct = min_bat_pct
+        self.cooldown_cpu_c = float(cooldown_cpu_c)
         self.pause_charging = pause_charging
         self.ignore = set(ignore or ())
         self.use_dmesg = use_dmesg
@@ -496,8 +499,8 @@ class Ctx:
         """Poll latest telemetry sample for thermal emergency, sustained CPU overheat, or low battery.
 
         Aborts cleanly if:
-          * th_status >= 5 (THERMAL_STATUS_EMERGENCY / SHUTDOWN), OR
-          * temps.cpu >= max_cpu_temp (98.0°C) sustained for > 30s (or >= 103.0°C immediate), OR
+          * th_status >= max_th_status (default 5 = EMERGENCY; set 6 on devices where EMERGENCY triggers low ~80°C), OR
+          * temps.cpu >= max_cpu_temp (default 98.0°C) sustained for > 30s, OR >= min(103.0, max_cpu_temp + 5.0) immediate, OR
           * temps.battery >= max_bat_temp (46.0°C) / temps.skin >= max_skin_temp (48.0°C), OR
           * bat.level < min_bat_pct (20%).
         """
@@ -514,14 +517,17 @@ class Ctx:
 
         if bat_lv is not None and bat_lv < self.min_bat_pct:
             return True, "baterai %d%% < %d%% (cegah kehabisan daya saat tes berat)" % (bat_lv, self.min_bat_pct)
-        if th_st >= 5:
-            return True, "th_status=%d (THERMAL_STATUS_EMERGENCY+, cpu=%s°C)" % (th_st, cpu if cpu is not None else "?")
+        if self.max_th_status > 0 and th_st >= self.max_th_status:
+            lbl = {4: "THERMAL_STATUS_CRITICAL+", 5: "THERMAL_STATUS_EMERGENCY+",
+                   6: "THERMAL_STATUS_SHUTDOWN"}.get(self.max_th_status, "th_status>=%d" % self.max_th_status)
+            return True, "th_status=%d (%s, cpu=%s°C)" % (th_st, lbl, cpu if cpu is not None else "?")
         if bat_t is not None and bat_t >= self.max_bat_temp:
             return True, "suhu baterai %.1f°C >= %.1f°C" % (bat_t, self.max_bat_temp)
         if skin_t is not None and skin_t >= self.max_skin_temp:
             return True, "suhu skin %.1f°C >= %.1f°C" % (skin_t, self.max_skin_temp)
-        if cpu is not None and cpu >= 103.0:
-            return True, "suhu CPU kritis %.1f°C (>= 103.0°C)" % cpu
+        cpu_crit = min(103.0, self.max_cpu_temp + 5.0)
+        if cpu is not None and cpu >= cpu_crit:
+            return True, "suhu CPU kritis %.1f°C (>= %.1f°C)" % (cpu, cpu_crit)
         if cpu is not None and cpu >= self.max_cpu_temp:
             if state is None:
                 return True, "suhu CPU %.1f°C >= %.1f°C" % (cpu, self.max_cpu_temp)
@@ -549,8 +555,10 @@ class Ctx:
             bat_lv if bat_lv is not None else "?",
         ))
 
-    def cooldown_if_hot(self, target_cpu_c=65.0, max_wait_s=120.0):
+    def cooldown_if_hot(self, target_cpu_c=None, max_wait_s=120.0):
         """Wait between heavy tests until CPU drops below `target_cpu_c` or `max_wait_s` elapses."""
+        if target_cpu_c is None:
+            target_cpu_c = self.cooldown_cpu_c
         s = self.latest_sample()
         cpu_c = (s.get("temps") or {}).get("cpu") if s else None
         if cpu_c is None or cpu_c < target_cpu_c:

@@ -476,7 +476,7 @@ def run_selftest():
 
         assert apks.select_antutu_companion(FlagshipMock()) == "antutu_3d"
 
-        # Verify safety guard conditions: th_status>=5, sustained cpu>=98 >30s, bat<20%
+        # Verify safety guard conditions: th_status>=5, sustained cpu>=98 >30s, bat<20%, and --max-th-status 6 override
         gctx = Ctx(zf, os.path.join(tmp, "guard"))
         try:
             gst = {}
@@ -490,6 +490,26 @@ def run_selftest():
             assert gctx.check_safety_guard(gst)[0] is True   # > 30s sustained -> abort
         finally:
             gctx.close()
+
+        # Verify --max-th-status 6 --max-cpu-temp 94 (for SoCs like zeroflte where th_status=5 triggers at ~80°C)
+        zctx = Ctx(zf, os.path.join(tmp, "guard_th6"), max_th_status=6, max_cpu_temp=94.0)
+        try:
+            zst = {}
+            zctx.samples.append({"t": time.time(), "th_status": 5, "temps": {"cpu": 85.0, "battery": 35.0}, "bat": {"level": 60}})
+            assert zctx.check_safety_guard(zst)[0] is False  # th_status=5 at 85°C allowed!
+            zctx.samples[-1] = {"t": time.time(), "th_status": 5, "temps": {"cpu": 94.5, "battery": 36.0}, "bat": {"level": 60}}
+            assert zctx.check_safety_guard(zst)[0] is False  # < 30s sustained at 94.5°C
+            zst["cpu_hot_since"] = time.time() - 32.0
+            assert zctx.check_safety_guard(zst)[0] is True   # > 30s sustained >= 94°C -> abort!
+            zst.clear()
+            zctx.samples[-1] = {"t": time.time(), "th_status": 5, "temps": {"cpu": 99.2, "battery": 36.0}, "bat": {"level": 60}}
+            assert zctx.check_safety_guard(zst)[0] is True   # >= 99.0°C (94 + 5) immediate ceiling -> abort!
+            zctx.samples[-1] = {"t": time.time(), "th_status": 6, "temps": {"cpu": 85.0, "battery": 36.0}, "bat": {"level": 60}}
+            assert zctx.check_safety_guard(zst)[0] is True   # th_status=6 (SHUTDOWN) -> abort!
+            zctx.samples[-1] = {"t": time.time(), "th_status": 5, "temps": {"cpu": 84.0, "battery": 46.5}, "bat": {"level": 60}}
+            assert zctx.check_safety_guard(zst)[0] is True   # battery >= 46°C still protected!
+        finally:
+            zctx.close()
 
         # Verify bench fallback: 3dmark absent + auto_fetch=True -> auto-installs antutu + antutu_3d_lite instead of SKIP
         fb_apks = os.path.join(tmp, "fb_apks")
@@ -525,9 +545,10 @@ def run_selftest():
             ui_mod.load_flow = orig_load
             tb_mod.load_flow = orig_load
 
-        # Verify camera and video abort cleanly (WARN, not FAIL/SKIP) when check_safety_guard triggers
+        # Verify camera, video, and thermal_loop abort cleanly (WARN, not FAIL/SKIP) when check_safety_guard triggers
         from .context import Result
         from .tests.t_media import camera as cam_fn, video as vid_fn
+        from .tests.t_stress import thermal_loop as tloop_fn
 
         mctx = Ctx(MockAdb(), os.path.join(tmp, "media_guard"), apks_dir=fb_apks,
                    auto_fetch=False, play_install=False, log_stream=buf)
@@ -541,6 +562,10 @@ def run_selftest():
             vid_res = Result("video", "video", dict(runner.REGISTRY["video"]["defaults"], record_count=2, record_s=5))
             vid_fn(mctx, vid_res, vid_res.params)
             assert vid_res.status == "WARN" and vid_res.metrics.get("safety_cutoff"), vid_res.to_dict()
+
+            tl_res = Result("thermal_loop", "thermal_loop", dict(runner.REGISTRY["thermal_loop"]["defaults"], loops=3))
+            tloop_fn(mctx, tl_res, tl_res.params)
+            assert tl_res.status == "WARN" and tl_res.metrics.get("safety_cutoff"), tl_res.to_dict()
         finally:
             mctx.close()
         assert "camera" in runner.HEAVY_TESTS and "video" in runner.HEAVY_TESTS

@@ -91,6 +91,7 @@ python -m romstab list
 # Run suites or specific tests (automatically installs needed APKs cached in ./apks)
 python -m romstab run --suite quick
 python -m romstab run --suite standard
+python -m romstab run --suite standard --max-th-status 6 --max-cpu-temp 94  # for SoCs where EMERGENCY (5) triggers early at ~80°C
 python -m romstab run --suite bench --auto-fetch
 python -m romstab run --suite soak --hours 12
 python -m romstab run --tests cpu,bench --flows 3dmark_wildlife_stress
