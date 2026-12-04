@@ -28,11 +28,12 @@ The agent will automatically run `doctor --json` → launch `run` in the backgro
 
 ---
 
-## 16 Built-in Test Modules
+## 17 Built-in Test Modules
 
 | Module | What It Tests |
 |---|---|
 | `sanity` | SELinux `Enforcing`, `release-keys` vs `test-keys`, `init.svc.*` restart loops, `sys.boot.reason`, `/data` free space, historical `dropbox` crashes |
+| `hardware` | **All physical & fusion sensors** (`sensorservice` feature-to-chip check, live advancing event timestamps, & accelerometer gravity/barometer/ALS sanity), **live Bluetooth turn-on + over-the-air discovery, SDP, & RFCOMM connection with the host laptop/PC** (`[ACL BR/EDR:Y]` verified on both sides), Wi-Fi RSSI/DNS/LAN ping, GNSS/GPS provider + `gpsd` HAL crash check, 48 kHz PCM Audio DAC pump + mic routing, Vibrator pulse, Backlight brightness ramp + camera flash unit, Multitouch digitizer, NFC + Consumer IR, and Fingerprint HAL + Widevine DRM + Keystore/TEE hardware check |
 | `launch` | Cold and hot launch latency of core system apps (`am start -W`) |
 | `ui_render` | System UI rendering smoothness: Settings scrolling, notification shade / Quick Settings expansion, Recents & app drawer → jank %, p50/p90/p95/p99 frame times (`dumpsys gfxinfo`) |
 | `screen` | Repeated display sleep/wake cycles (HWC, panel resume, wake latency) |
@@ -58,8 +59,8 @@ Throughout every run (and across reboots), `romstab` streams `logcat -b all` and
 
 | Suite | Typical Duration | Contents |
 |---|---|---|
-| `quick` | ~35–45 min | Fast full-subsystem sweep + 1 reboot |
-| `standard` | ~2.5–3.5 hr | Full release validation (includes `3dmark_wildlife_stress` if 3DMark is installed) |
+| `quick` | ~35–45 min | Fast full-subsystem sweep (includes `hardware` sensors + host Bluetooth link) + 1 reboot |
+| `standard` | ~2.5–3.5 hr | Full release validation (includes `hardware` + `3dmark_wildlife_stress` / `antutu` fallback) |
 | `soak` | `--hours` (default `8`) | Multi-hour endurance loop across UI, radios, camera, video, RAM, CPU, monkey, I/O, and sleep, ending with 3 reboots |
 | `thermal` | ~35–50 min | 10-loop realistic `thermal_loop` + short stepped `cpu` + 3DMark/CPU Throttling/AnTuTu + post-heat UI jank check (with active thermal cutoff & USB charging pause) |
 | `bench` | Varies | Runs all installed / cached 3rd-party benchmark flows (`3dmark_wildlife`, `3dmark_wildlife_stress`, `pcmark_work`, `geekbench6_cpu`, `androbench`, `cpu_throttling_test`, `antutu`) |

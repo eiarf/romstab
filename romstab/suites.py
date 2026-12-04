@@ -4,9 +4,10 @@ ALL_BENCH_FLOWS = "3dmark_wildlife,3dmark_wildlife_stress,pcmark_work,geekbench6
 
 SUITES = {
     "quick": {
-        "desc": "Cek cepat semua subsistem + multi-loop termal aman (~35-45 menit)",
+        "desc": "Cek cepat semua subsistem, sensor, Bluetooth+Laptop, & multi-loop termal aman (~35-45 menit)",
         "plan": [
             ("sanity", {}),
+            ("hardware", {}),
             ("launch", {"rounds": 2, "max_apps": 4}),
             ("ui_render", {"rounds": 4}),
             ("screen", {"cycles": 20}),
@@ -25,9 +26,10 @@ SUITES = {
         ],
     },
     "standard": {
-        "desc": "Validasi rilis lengkap + auto-install/fallback benchmark (~2.5-3.5 jam)",
+        "desc": "Validasi rilis lengkap + sensor/hardware + auto-install/fallback benchmark (~2.5-3.5 jam)",
         "plan": [
             ("sanity", {}),
+            ("hardware", {}),
             ("launch", {}),
             ("ui_render", {}),
             ("screen", {"cycles": 50}),

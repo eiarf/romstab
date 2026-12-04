@@ -65,7 +65,8 @@ def triage(run_dir, max_events=25, context_lines=3):
                     majors.append(msg)
             m = r.get("metrics", {})
             keep = {k: m[k] for k in ("summary", "restarted_processes", "dropbox_new", "thermal_window",
-                                      "freq", "scenarios", "radios", "flows", "wake_fail", "integrity_mismatch")
+                                      "freq", "scenarios", "radios", "flows", "wake_fail", "integrity_mismatch",
+                                      "sensors", "bluetooth", "gnss", "audio")
                     if k in m and m[k]}
             failed_tests.append({
                 "name": r["name"], "test": r["test"], "status": r["status"],

@@ -28,7 +28,8 @@ Select the lightest command that satisfies the user's goal:
 - **Full release gate (~2.5–3.5 hr)**: `python -m romstab run --suite standard`
 - **Overnight endurance soak**: `python -m romstab run --suite soak --hours 8`
 - **Targeted subsystem**: `python -m romstab run --tests <t1,t2> --set <test.param=val>`
-  - Available tests (`16`): `sanity`, `launch`, `ui_render`, `screen`, `rotation`, `toggles`, `camera`, `video`, `memory`, `io`, `thermal_loop`, `cpu`, `bench`, `monkey`, `sleep`, `reboot`.
+  - Available tests (`17`): `sanity`, `hardware`, `launch`, `ui_render`, `screen`, `rotation`, `toggles`, `camera`, `video`, `memory`, `io`, `thermal_loop`, `cpu`, `bench`, `monkey`, `sleep`, `reboot`.
+  - **`hardware` (included automatically in `quick` and `standard`)**: Verifies all declared sensors & live sensor event streams, turns Bluetooth on at both phone and host laptop/PC to perform over-the-air discovery + SDP + live RFCOMM socket connection (`[ACL BR/EDR:Y]`), and checks Wi-Fi/DNS/LAN, GNSS/GPS (`gpsd`), 48 kHz PCM Audio DAC & mic routing, vibrator, brightness ramp, flash unit, multitouch, NFC, IR, fingerprint HAL, Widevine DRM, and Keystore/TEE.
   - **Automatic APK provisioning & benchmark fallback**: `romstab run` provisions needed APKs upfront (from `./apks/`, official HTTPS download, or signed-in Google Play Store). When a requested `play_or_cache` flow (e.g., `3dmark_wildlife_stress` in `standard`) is absent and `auto_fetch` is active, `bench` automatically falls back to `antutu` (pairing `antutu_3d_lite` on `RAM <= 3.5 GB` / `OpenGL ES < 3.2` / non-Vulkan devices, or `antutu_3d` otherwise).
   - **Thermal, battery, & stay-awake defaults**:
     - USB charging remains **enabled** by default (`pause_charging=False`) so VBUS supports power draw and `svc power stayon usb` keeps the screen awake (pass `--pause-charging` only to opt in).

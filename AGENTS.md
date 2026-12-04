@@ -32,7 +32,7 @@ Run from repository root using `python -m romstab` (Windows/Linux/macOS), `.\rom
 |---|---|
 | Offline self-check (no phone needed) | `python -m romstab selftest --json` |
 | Pre-flight device & app readiness | `python -m romstab doctor --json` |
-| List all 15 tests, 5 suites, & 7 flows | `python -m romstab list --json` |
+| List all 17 tests, 5 suites, & 7 flows | `python -m romstab list --json` |
 | Check local `./apks` cache & sources | `python -m romstab apks status --json` |
 | Auto-download official APKs (VLC/mpv/GPSTest/AnTuTu) | `python -m romstab apks fetch --preset essential --json` |
 | Backup installed benchmark split APKs from phone | `python -m romstab apks backup --json` |

@@ -626,11 +626,14 @@ def provision_for_plan(ctx, plan_items):
                                auto_fetch=False, allow_play=False)
 
     need_player = False
+    need_gps = False
     bench_flows = []
     for tname, params in plan_items:
-        if tname in ("video", "thermal_loop"):
+        if tname in ("video", "thermal_loop", "hardware"):
             need_player = True
-        elif tname == "bench":
+        if tname == "hardware":
+            need_gps = True
+        if tname == "bench":
             fl = params.get("flows") or "3dmark_wildlife_stress,pcmark_work,geekbench6_cpu,androbench,antutu"
             if isinstance(fl, str):
                 bench_flows.extend(x.strip() for x in fl.split(",") if x.strip())
@@ -640,6 +643,10 @@ def provision_for_plan(ctx, plan_items):
     if need_player and not any(p in ctx.installed for p in ("org.videolan.vlc", "is.xyz.mpv")):
         ctx.log("=== setup: menyiapkan aplikasi video player ===")
         ensure_package(ctx, "vlc", apks_dir=ctx.apks_dir, auto_install=True,
+                       auto_fetch=ctx.auto_fetch, allow_play=False)
+
+    if need_gps and "com.android.gpstest.osmdroid" not in ctx.installed:
+        ensure_package(ctx, "gpstest", apks_dir=ctx.apks_dir, auto_install=True,
                        auto_fetch=ctx.auto_fetch, allow_play=False)
 
     if bench_flows:

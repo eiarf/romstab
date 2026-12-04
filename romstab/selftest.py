@@ -214,6 +214,55 @@ class MockAdb(Adb):
             return "OK\n"
         if "pm has-feature" in c:
             return "false\n" if "nfc" in c else "true\n"
+        if c == "pm list features":
+            return "\n".join("feature:" + f for f in [
+                "android.hardware.bluetooth", "android.hardware.bluetooth_le", "android.hardware.wifi",
+                "android.hardware.location.gps", "android.hardware.microphone", "android.hardware.camera.flash",
+                "android.hardware.touchscreen", "android.hardware.fingerprint", "android.hardware.consumerir",
+                "android.hardware.sensor.accelerometer", "android.hardware.sensor.gyroscope",
+                "android.hardware.sensor.light", "android.hardware.sensor.proximity",
+            ]) + "\n"
+        if c == "dumpsys sensorservice":
+            self.stage += 1
+            return (
+                "Sensor List:\n"
+                "0x00000001) MPU6500 Accelerometer | InvenSense | ver: 1 | type: android.sensor.accelerometer(1) | perm: n/a\n"
+                "0x00000002) MPU6500 Gyroscope     | InvenSense | ver: 1 | type: android.sensor.gyroscope(4) | perm: n/a\n"
+                "0x00000005) TMD4903 Light         | ams        | ver: 1 | type: android.sensor.light(5) | perm: n/a\n"
+                "0x00000006) TMD4903 Proximity     | ams        | ver: 1 | type: android.sensor.proximity(8) | perm: n/a\n"
+                "0x5f677276) Gravity Sensor        | AOSP       | ver: 3 | type: android.sensor.gravity(9) | perm: n/a\n"
+                "Recent Sensor events:\n"
+                "MPU6500 Accelerometer: last 5 events\n"
+                "\t 1 (ts=%d.500, wall=00:00:01.000) 0.12, 8.15, 5.45, \n"
+                "TMD4903 Light: last 2 events\n"
+                "\t 1 (ts=%d.200, wall=00:00:01.000) 125.0, 0.0, 0.0, \n"
+                % (100 + self.stage, 100 + self.stage)
+            )
+        if "dumpsys bluetooth_manager" in c:
+            return (
+                "Bluetooth Status:\n  State: ON\n  Address: XX:XX:XX:XX:1F:AC\n  Name: Mock Phone\n"
+                "Bluetooth crashed 0 times\n"
+            )
+        if "is-location-enabled" in c:
+            return "true\n"
+        if "dumpsys location" in c:
+            return "  gnss provider: properties=ProviderProperties[requires=satellite]\n  mStarted=true\n"
+        if "dumpsys media.audio_flinger" in c:
+            return "Output thread 0x1, name AudioOut_D, type 0 (MIXER):\n  Standby: no\n  Frames written: 96000\n"
+        if "dumpsys media.audio_policy" in c:
+            return "  AUDIO_DEVICE_IN_BUILTIN_MIC\n"
+        if "dumpsys vibrator" in c:
+            return "VibratorManagerService:\n  vibrateOn = true\n"
+        if "dumpsys input" in c:
+            return "  Device 1: sec_touchscreen\n      Classes: TOUCH | TOUCH_MT\n"
+        if "dumpsys consumer_ir" in c:
+            return "Supported IR Frequencies: [16000, 60000]\n"
+        if "dumpsys fingerprint" in c:
+            return "Dumping for sensorId: 0, provider: FingerprintProvider\nHAL deaths since last reboot: 0\n"
+        if "dumpsys media.metrics" in c:
+            return "{mediadrm, description=Widevine CDM, vendor=Google}\n"
+        if "dumpsys android.security.maintenance" in c:
+            return "keystore2 running\n  Implementation name: KeyMintDevice\n"
         if "@RC" in c and "@U0" in c:
             return "@RC 0 @U0 100.00 @U1 100.50\n"
         if c.startswith("df -k"):
@@ -223,7 +272,8 @@ class MockAdb(Adb):
         if c.startswith("sha256sum"):
             return "deadbeef  file\n"
         if "dumpsys media.camera" in c:
-            return "Active Camera Clients:\n[\nCamera ID: 0, Client Package Name: org.lineageos.aperture (PID: 4321)\n]\n"
+            return ("Has a flash unit: true\n"
+                    "Active Camera Clients:\n[\nCamera ID: 0, Client Package Name: org.lineageos.aperture (PID: 4321)\n]\n")
         if "find /sdcard/DCIM" in c:
             self.stage += 1
             return "%d\n" % self.stage
@@ -355,13 +405,13 @@ def run_selftest():
             assert tri_bad["verdict"] == "FAIL" and not tri_bad["release_ready"] and tri_bad["blockers_p0"]
             checks.append("faulty_run_and_triage")
 
-            # Run B: healthy ROM across all 16 test modules
+            # Run B: healthy ROM across all 17 test modules (including hardware + sensors + host BT link)
             MockAdb.healthy = True
             os.environ["ROMSTAB_MOCK_MODE"] = "healthy"
             out_ok = os.path.join(tmp, "ok")
             rc_ok = main([
                 "--out", out_ok, "run", "--no-auto-fetch", "--no-play-install",
-                "--tests", "sanity,launch,ui_render,screen,rotation,toggles,camera,video,memory,io,thermal_loop,cpu,monkey,sleep,reboot,bench",
+                "--tests", "sanity,hardware,launch,ui_render,screen,rotation,toggles,camera,video,memory,io,thermal_loop,cpu,monkey,sleep,reboot,bench",
                 "--flows", fast_flow,
                 "--set", "launch.rounds=1", "--set", "launch.max_apps=1",
                 "--set", "ui_render.rounds=1",
@@ -383,9 +433,9 @@ def run_selftest():
         assert rc_ok == 0, "expected exit 0 (PASS) on healthy ROM, got %s" % rc_ok
         dir_ok = open(os.path.join(out_ok, "latest.txt"), encoding="utf-8").read().strip()
         tri_ok = triage(dir_ok)
-        assert tri_ok["verdict"] == "PASS" and tri_ok["release_ready"] and tri_ok["counts"]["tests_pass"] == 16
+        assert tri_ok["verdict"] == "PASS" and tri_ok["release_ready"] and tri_ok["counts"]["tests_pass"] == 17
         assert os.path.isfile(tri_ok["artifacts"]["report_html"])
-        checks.append("healthy_all_16_tests")
+        checks.append("healthy_all_17_tests")
 
         cmp_res = compare(dir_bad, dir_ok)
         assert cmp_res["improvements"] and not cmp_res["regressions"]
