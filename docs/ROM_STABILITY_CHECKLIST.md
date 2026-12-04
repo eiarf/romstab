@@ -20,14 +20,14 @@ Checklist ini berlaku untuk ROM berbasis AOSP (LineageOS, crDroid, Evolution X, 
 >    - Jika `screen_lock` berstatus `warn`, minta user mematikan PIN/pola sementara agar tes UI & pasca-reboot berjalan tanpa tertahan lockscreen.
 >    - Pastikan koneksi memakai **kabel USB** (jika via adb Wi-Fi, lewati `monkey` dengan `--skip monkey`).
 >    - **Auto-install & Fallback Benchmark (jalan otomatis di awal `run`)**: saat `romstab run` dimulai, script otomatis meng-install APK/split-APK/bundle dari `./apks/`, mengunduh APK resmi (`VLC`, `mpv`, `AnTuTu`), dan memilih `antutu_3d_lite` untuk device `RAM <= 3.5 GB` / `OpenGL ES < 3.2` / tanpa Vulkan. Jika benchmark Play Store (`3dmark`) tidak tersedia di suite `standard`, `bench` otomatis *fallback* ke `antutu`.
->    - **Proteksi Termal & Daya (`check_safety_guard` + `cooldown_if_hot`)**: USB charging tetap aktif secara default (`svc power stayon usb`, opsional `--pause-charging`), tes berat & media (`cpu`, `thermal_loop`, `bench`, `monkey`, `camera`, `video`) dihentikan aman (`WARN`) sebelum shutdown jika `th_status >= 5` (`--max-th-status`), `CPU >= 98 °C` bertahan `> 30s` (`--max-cpu-temp`; plafon instan `min(103, nilai+5) °C`), `baterai >= 46 °C`, `skin >= 48 °C`, atau `baterai < 20%`, disertai jeda pendinginan antar-tes hingga `CPU < 65 °C` (`--cooldown-cpu`, maks `120s`). Untuk HP lawas yang memicu `th_status=5` terlalu dini di ~`80 °C` (padahal shutdown di `105 °C`), gunakan `--max-th-status 6 --max-cpu-temp 94` bila ingin tes berat berjalan penuh tanpa menyentuh `105 °C`.
+>    - **Proteksi Termal, Daya, & Auto-Recover ADB (`check_safety_guard` + `cooldown_if_hot` + `adb.recover`)**: USB charging tetap aktif secara default (`svc power stayon usb`, opsional `--pause-charging`), tes berat & media (`cpu`, `thermal_loop`, `bench`, `monkey`, `camera`, `video`) dihentikan aman (`WARN`) sebelum shutdown jika `th_status >= 5` (`--max-th-status`), `CPU >= 98 °C` bertahan `> 30s` (`--max-cpu-temp`; plafon instan `min(103, nilai+5) °C`), `baterai >= 46 °C`, `skin >= 48 °C`, atau `baterai < 20%`, disertai jeda pendinginan antar-tes hingga `CPU < 65 °C` (`--cooldown-cpu`, maks `120s`). Untuk HP lawas yang memicu `th_status=5` terlalu dini di ~`80 °C` (padahal shutdown di `105 °C`), gunakan `--max-th-status 6 --max-cpu-temp 94`. Jika USB gadget (`dwc3`) sempat reset sesaat di tengah tes, `romstab` otomatis memulihkan koneksi (`adb reconnect` → `kill-server`/`start-server`) tanpa membatalkan sisa suite.
 > 3. **Jalankan pengujian otomatis di background** (jangan pakai loop `sleep` manual; pantau progres lewat `python -m romstab status --json`):
->    - Cek cepat semua subsistem (~40 menit): `python -m romstab run --suite quick`
->    - Validasi rilis lengkap (~3 jam + 3DMark Wild Life Stress): `python -m romstab run --suite standard`
+>    - Cek cepat semua subsistem + semua sensor & koneksi Bluetooth ke laptop (~35–45 menit): `python -m romstab run --suite quick`
+>    - Validasi rilis lengkap (~2.5–3.5 jam + `hardware` + 3DMark / fallback AnTuTu): `python -m romstab run --suite standard`
 >    - Uji ketahanan semalaman (mis. 8–12 jam): `python -m romstab run --suite soak --hours 8`
 >    - Fokus suhu & sustained CPU/GPU: `python -m romstab run --suite thermal`
 >    - Benchmark pihak ketiga saja (3DMark / Geekbench 6 / AnTuTu): `python -m romstab run --suite bench`
->    - Modul spesifik: `python -m romstab run --tests sanity,ui_render,camera,video,toggles,io,cpu,memory,sleep,reboot`
+>    - Modul spesifik (total 17 modul): `python -m romstab run --tests sanity,hardware,ui_render,camera,video,toggles,io,thermal_loop,cpu,memory,sleep,reboot`
 >    - Deep sleep & idle drain asli (hanya jika user siap mencabut & mencolok kabel USB): `python -m romstab run --tests sleep --set sleep.unplugged=true --set sleep.minutes=60`
 > 4. **Kalibrasi UI benchmark bila diperlukan**: jika `bench` gagal klik tombol karena perbedaan versi aplikasi, cek screenshot gagal di `runs/<run>/shots/`, lalu kendalikan layar via `python -m romstab ui dump --json`, `ui shot`, dan `ui tap --any "<regex>"` atau `--xy 0.5,0.82` sesuai panduan di `AGENTS.md`.
 > 5. **Diagnosis akar masalah & perbandingan baseline**:
@@ -37,7 +37,7 @@ Checklist ini berlaku untuk ROM berbasis AOSP (LineageOS, crDroid, Evolution X, 
 >    - Petakan temuan (`avc`, `linker`, `init_service`, `vintf`, `native_crash`, `gpu_fault`, `subsystem_crash`, throttling, wakelock) ke perbaikan device tree/vendor/kernel mengacu pada `.agents/skills/romstab/references/rom_triage_guide.md`.
 > 6. **Pisahkan dengan jelas di laporan akhir ke user**:
 >    - Bagian yang **sudah diverifikasi otomatis** oleh `romstab` (sertakan verdict `PASS`/`WARN`/`FAIL`, link `report.html` & `report.md`, serta daftar P0/P1).
->    - Bagian dari checklist di bawah yang **tetap wajib dicek fisik/manual** oleh user (kualitas suara telepon/VoLTE nyata, sensor fisik/FOD, kualitas foto semua lensa, navigasi GPS di jalan, m-banking/NFC tap, dan CTS Verifier).
+>    - Bagian dari checklist di bawah yang **tetap wajib dicek fisik/manual** oleh user (kualitas suara telepon/VoLTE nyata, akurasi sentuh jari fingerprint/FOD, kualitas foto semua lensa, navigasi GPS berjalan di jalan raya, transaksi tap kartu fisik NFC/m-banking, dan CTS Verifier).
 
 ---
 
@@ -542,7 +542,8 @@ Repository: https://github.com/eiarf/romstab
 git clone https://github.com/eiarf/romstab.git
 cd romstab
 python -m romstab doctor --json
-python -m romstab run --suite standard
+python -m romstab run --suite quick      # sapuan cepat 17 subsistem + sensor + koneksi BT laptop (~35-45m)
+python -m romstab run --suite standard   # validasi rilis lengkap (~2.5-3.5j)
 python -m romstab triage --json
 ```
 
