@@ -660,16 +660,30 @@ def _audio_frames_written(ctx):
     return sum(int(m.group(1)) for m in re.finditer(r"Frames written:\s*(\d+)", out))
 
 
+def _audio_mixer_lines(ctx):
+    return ctx.sh(
+        "dumpsys media.audio_flinger 2>/dev/null | grep -E 'Output thread|type [0-9]+ \\(MIXER\\)|Standby:|Frames written:'",
+        timeout=20,
+    )
+
+
 def _check_audio(ctx, res, features):
     ctx.log("  [hardware] menguji output Audio DAC (PCM 48kHz) & input mikrofon...")
     as_pid0 = ctx.pidof("audioserver")
-    af_head = ctx.sh("dumpsys media.audio_flinger 2>/dev/null | head -n 80", timeout=20)
-    mixer_ok = "Output thread" in af_head or "MIXER" in af_head
-    fw0 = _audio_frames_written(ctx)
+    af_lines = _audio_mixer_lines(ctx)
+    fw0 = sum(int(m.group(1)) for m in re.finditer(r"Frames written:\s*(\d+)", af_lines))
+    mixer_ok = ("Output thread" in af_lines) or ("MIXER" in af_lines) or (fw0 > 0)
 
-    # Generate a 2s soft 440Hz WAV and play via VLC/mpv to verify real PCM frame pump through Audio HAL
+    # Generate a 4s soft 440Hz WAV and play via VLC/mpv/Music to verify real PCM frame pump through Audio HAL
     delta_frames = 0
-    player = next((p for p in ("org.videolan.vlc", "is.xyz.mpv") if ctx.is_installed(p)), "")
+    player = next(
+        (p for p in ("org.videolan.vlc", "is.xyz.mpv", "org.lineageos.twelve", "com.android.music") if ctx.is_installed(p)),
+        "",
+    )
+    if not player and not os.environ.get("ROMSTAB_MOCK_MODE"):
+        comp = ctx.resolve_action("android.intent.action.VIEW", "-t audio/wav")
+        if comp and "Resolver" not in comp:
+            player = comp.split("/")[0]
     if player and not os.environ.get("ROMSTAB_MOCK_MODE"):
         tmp_wav = os.path.join(tempfile.gettempdir(), "romstab_hw_tone.wav")
         rem_wav = "/sdcard/Music/romstab_hw_tone.wav"
@@ -678,12 +692,16 @@ def _check_audio(ctx, res, features):
                 wf.setnchannels(1)
                 wf.setsampwidth(2)
                 wf.setframerate(48000)
-                n_s = 48000 * 2
+                n_s = 48000 * 4
                 frames = [int(3000 * math.sin(2.0 * math.pi * 440.0 * i / 48000.0)) for i in range(n_s)]
                 wf.writeframes(struct.pack("<%dh" % n_s, *frames))
             ctx.sh("mkdir -p /sdcard/Music")
             ctx.adb.push(tmp_wav, rem_wav)
-            ctx.sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://%s >/dev/null 2>&1" % rem_wav)
+            ctx.sh(
+                "content call --uri content://media --method scan_file --arg %s >/dev/null 2>&1 || "
+                "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://%s >/dev/null 2>&1"
+                % (rem_wav, rem_wav)
+            )
             time.sleep(0.8)
             cid = ctx.sh(
                 "content query --uri content://media/external/audio/media --projection _id "
@@ -694,9 +712,12 @@ def _check_audio(ctx, res, features):
                 ctx.sh("pm grant %s android.permission.%s 2>/dev/null" % (player, perm))
             ctx.sh("am start -a android.intent.action.VIEW --grant-read-uri-permission -d '%s' -t audio/wav -p %s >/dev/null 2>&1"
                    % (uri, player))
-            time.sleep(3.0)
-            fw1 = _audio_frames_written(ctx)
-            delta_frames = max(0, fw1 - fw0)
+            for _ in range(6):
+                time.sleep(1.0)
+                fw1 = _audio_frames_written(ctx)
+                delta_frames = max(delta_frames, fw1 - fw0)
+                if delta_frames > 0:
+                    break
         except Exception:
             pass
         finally:

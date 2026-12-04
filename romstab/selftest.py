@@ -734,6 +734,35 @@ def run_selftest():
         finally:
             uctx.close()
         checks.append("adb_auto_recover_and_antutu_calibration")
+
+        # 7. AudioFlinger mixer check must not truncate at `head -n 80` (dandelion / serrano3g regression)
+        from .tests.t_hardware import _check_audio
+
+        class AudioLateThreadMock(MockAdb):
+            def _respond(self, c):
+                if "dumpsys media.audio_flinger" in c:
+                    full = ["Client pid=%d" % (1000 + i) for i in range(110)] + [
+                        "Output thread 0xaec0fa00, name AudioOut_D, tid 544, type 0 (MIXER):",
+                        "  Standby: yes",
+                        "  Frames written: 7069440",
+                    ]
+                    if "head -n" in c:
+                        m_h = re.search(r"head -n\s+(\d+)", c)
+                        full = full[: int(m_h.group(1))]
+                    if "grep -E" in c:
+                        full = [l for l in full if re.search(r"Output thread|type [0-9]+ \(MIXER\)|Standby:|Frames written:", l)]
+                    return "\n".join(full) + "\n"
+                return super()._respond(c)
+
+        actx = Ctx(AudioLateThreadMock(), os.path.join(tmp, "audio_late"), log_stream=buf)
+        try:
+            ares = Result("hardware", "hardware", {})
+            aud_m = _check_audio(actx, ares, {"android.hardware.microphone"})
+            assert aud_m["mixer_ready"] is True and aud_m["audioserver_alive"] is True, aud_m
+            assert ares.status == "PASS", ares.to_dict()
+        finally:
+            actx.close()
+        checks.append("audio_flinger_late_mixer_thread")
     finally:
         runner.Adb = orig_adb
         if orig_env is None:
